@@ -100,7 +100,7 @@ def repo() -> GitRepo:
 
 def refresh_argocd() -> None:
     """Ask ArgoCD to re-read git now (admin kubeconfig; this is a demo tool, not the agent)."""
-    subprocess.run(["kubectl", "--context", "kind-devon", "-n", get_settings().argocd_namespace, "annotate",
+    subprocess.run(["kubectl", "--context", (get_settings().kube_context or "kind-devon"), "-n", get_settings().argocd_namespace, "annotate",
                     "applications.argoproj.io", get_settings().argocd_app, "argocd.argoproj.io/refresh=normal",
                     "--overwrite"], capture_output=True)
 
@@ -149,7 +149,7 @@ async def status() -> None:
     r = repo()
     await r.sync()
     print(await r.git("log", "--oneline", "-8"))
-    out = subprocess.run(["kubectl", "--context", "kind-devon", "-n", "argocd", "get", "applications.argoproj.io", "demo",
+    out = subprocess.run(["kubectl", "--context", (get_settings().kube_context or "kind-devon"), "-n", "argocd", "get", "applications.argoproj.io", "demo",
                           "-o", "jsonpath={.status.sync.status} {.status.health.status} {.status.sync.revision}"],
                          capture_output=True, text=True).stdout
     print("argocd:", out)

@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     llm_max_concurrency: int = 1  # free-tier rate limits are per minute; parallel calls just collide
 
     # Cluster access. Two identities, see infra/rbac/agent.yaml.
+    # Admin kubectl context used only by setup scripts and the chaos harness, never by the agent.
+    kube_context: str = "kind-devon"
     kubeconfig_read: Path = ROOT / ".work/devon-agent.kubeconfig"
     kubeconfig_gate: Path = ROOT / ".work/devon-gate.kubeconfig"
     # NoDecode: read "a,b" as a comma list instead of requiring JSON.
@@ -33,7 +35,7 @@ class Settings(BaseSettings):
     argocd_app: str = "demo"
 
     # GitOps repo.
-    gitops_repo: str = "RaniGiterman/devon-gitops"
+    gitops_repo: str = "rabatkalim/devon-gitops"
     github_token: str = ""
     gitops_branch: str = "main"
     gitops_apps_path: str = "apps"

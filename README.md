@@ -6,19 +6,41 @@ An AI agent that notices when a workload breaks, finds the change that broke it,
 detect → diagnose ("what changed?") → fix as PR → human approves (Telegram) → ArgoCD applies → verify or revert
 ```
 
+**Full design:** [design/DESIGN.md](design/DESIGN.md) covers every part of Devon and how it interacts with the cluster, git, the LLM, Telegram and the people approving fixes, with diagrams.
+
+| Repo | Contents |
+|---|---|
+| [rabatkalim/Devon](https://github.com/rabatkalim/Devon) | This repo: agent, chaos harness, scoreboard, demo app, platform |
+| [rabatkalim/devon-gitops](https://github.com/rabatkalim/devon-gitops) | Demo manifests (`apps/`, synced by ArgoCD) and runbooks/postmortems |
+
 Built for an "AI Agents" hackathon. The end goal is to run it on a **closed network**, with open-weight models served by Ollama.
+
+## TODO before the first run
+
+Things only a person can do. Tick them off as the team finishes them.
+
+- [ ] **GitHub token for the gitops repo.** Create a fine-grained token with access to `rabatkalim/devon-gitops`: *Contents* read/write and *Pull requests* read/write. Put it in `.env` as `GITHUB_TOKEN`. The agent uses it to push fix branches, open/merge PRs, push reverts and postmortems; `run.sh` also gives it to ArgoCD, because the repo is private.
+- [ ] **LLM API key.** A Groq key in `.env` as `LLM_API_KEY` (or point `LLM_BASE_URL` at Ollama). Without it detection still works, but no incident gets diagnosed. No key yet? See [No API key yet?](#no-api-key-yet).
+- [ ] **Telegram bot (optional).** Create a bot with @BotFather, add it to the team chat, and set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` and `TELEGRAM_APPROVERS` (numeric IDs are safer than @usernames). Leave them empty to approve on the scoreboard page instead.
+- [ ] **Collaborators.** Everyone who runs the demo or the chaos harness needs push access to `rabatkalim/devon-gitops`, or uses the shared token.
+- [ ] **Cluster.** Either let `make up` create a kind cluster, or connect kubectl to an existing one. For anything other than kind or minikube, push `devon-demo:1.0.0`, `devon-demo:1.1.0` and `redis:7.2.0` to a registry the nodes can pull from.
+- [ ] **Chaos context.** If the cluster's kubectl context isn't `kind-devon`, set `KUBE_CONTEXT` in `.env` so `devon-chaos` targets it.
+- [ ] **Old clones.** If you ran Devon before the move to `rabatkalim`, nothing to do: the agent re-points its `.work/` clones on the next sync. Run `make kubeconfigs` if the agent's cluster tokens are older than 7 days.
 
 ## Quick start
 
-Prerequisites: Docker, kind, kubectl, helm, [uv](https://docs.astral.sh/uv/), gh (logged in to the account that owns the gitops repo). About 6 GB free disk and 8 GB RAM.
+Prerequisites: Docker, kubectl, helm, [uv](https://docs.astral.sh/uv/), and kind (or another cluster). About 6 GB free disk and 8 GB RAM.
 
 ```bash
-cp .env.example .env        # fill in LLM_API_KEY (Groq), GITHUB_TOKEN, optionally Telegram
-make deps tools             # Python deps + kubeconform
-make seed                   # once: create + seed the gitops repo (RaniGiterman/devon-gitops)
-make up                     # kind + Prometheus/Alertmanager + ArgoCD + demo app (~5 min)
-make agent                  # run the agent; scoreboard at http://localhost:8088
+cp .env.example .env        # fill in the TODO list above
+./run.sh                    # deploys everything to the current kubectl context, then runs the agent
 ```
+
+`run.sh` works on any cluster kubectl is connected to (kind, minikube, others). It installs Python deps and kubeconform, builds and loads the demo images, installs Prometheus/Alertmanager and ArgoCD, gives ArgoCD the repo credentials, applies the agent's identities and the demo app, port-forwards whatever isn't reachable on localhost, and starts the agent (scoreboard at http://localhost:8088). Re-running it is safe. `./run.sh --no-agent` deploys only.
+
+No cluster yet? `make up` creates a kind cluster named `devon` with the ports mapped, then runs the same deployment; start the agent with `make agent`.
+
+`make seed` is only for a brand-new gitops repo; `rabatkalim/devon-gitops` is already seeded.
 
 In another terminal, break something:
 
@@ -108,11 +130,13 @@ Switch by changing `LLM_BASE_URL`, `LLM_API_KEY` and the model names in `.env`.
 - **Approvals from the scoreboard** have no authentication. Fine on a laptop; put it behind auth anywhere else.
 - **ArgoCD polls git every 20 s**, so a merged fix takes up to ~30 s to apply.
 - The kubeconfig tokens expire after 7 days; run `make kubeconfigs`.
+- The demo uses NodePorts 30000, 30090, 30093 and 30443. On a shared cluster, check they're free first.
 
 ## Design docs
 
 | File | What's in it |
 |---|---|
+| [design/DESIGN.md](design/DESIGN.md) | **Start here.** The complete current design: every component, its interactions, the incident lifecycle, model use, the validation gate, identities and permissions, failure handling, interfaces, the demo platform and fault catalog. |
 | [design/architecture.html](design/architecture.html) | Full design doc: demo story, architecture, detection layers, components, closed-network path, guardrails, fault catalog, decisions, work split, risks. |
-| [design/diagrams.md](design/diagrams.md) | Architecture, detection, incident lifecycle and sequence diagrams in Mermaid. |
+| [design/diagrams.md](design/diagrams.md) | Earlier Mermaid diagrams from the planning stage (superseded by DESIGN.md). |
 | [design/plan.md](design/plan.md) | The original planning outline. |

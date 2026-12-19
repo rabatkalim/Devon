@@ -2,7 +2,7 @@
 SHELL := /bin/bash
 include $(wildcard .env)
 export
-GITOPS_REPO ?= RaniGiterman/devon-gitops
+GITOPS_REPO ?= rabatkalim/devon-gitops
 GITOPS_REPO_URL ?= https://github.com/$(GITOPS_REPO).git
 KUBECONFORM_VERSION := v0.6.7
 

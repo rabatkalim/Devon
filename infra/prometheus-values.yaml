@@ -1,4 +1,4 @@
-# kube-prometheus-stack, trimmed for a laptop. AGENT_WEBHOOK is substituted by bootstrap.sh.
+# kube-prometheus-stack, trimmed for a laptop. AGENT_WEBHOOK is substituted by run.sh.
 grafana: { enabled: false }
 kubeEtcd: { enabled: false }
 kubeControllerManager: { enabled: false }

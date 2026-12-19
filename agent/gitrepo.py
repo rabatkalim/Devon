@@ -45,6 +45,8 @@ class GitRepo:
             if not (self.dir / ".git").exists():
                 self.dir.parent.mkdir(parents=True, exist_ok=True)
                 await self.git("clone", "-q", "-b", self.branch, self.url, str(self.dir), cwd=self.dir.parent)
+            # An existing clone may point at an old repo; follow the configured one.
+            await self.git("remote", "set-url", "origin", self.url)
             await self.git("fetch", "-q", "origin", self.branch)
             await self.git("checkout", "-q", "-B", self.branch, f"origin/{self.branch}")
             await self.git("reset", "-q", "--hard", f"origin/{self.branch}")

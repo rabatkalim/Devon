@@ -3,7 +3,7 @@
 # Tags the seeded state as `baseline` so `chaos reset` can return to it.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-REPO=${GITOPS_REPO:?set GITOPS_REPO, e.g. RaniGiterman/devon-gitops}
+REPO=${GITOPS_REPO:?set GITOPS_REPO, e.g. rabatkalim/devon-gitops}
 DIR="$ROOT/.work/seed"
 if ! gh repo view "$REPO" >/dev/null 2>&1; then
   gh repo create "$REPO" --public --description "GitOps manifests for the devon self-healing demo"
