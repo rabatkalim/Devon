@@ -6,7 +6,7 @@
 The team is entering an "AI Agents" hackathon. The chosen idea is a self-healing loop for Kubernetes:
 detect → diagnose ("what changed?") → propose fix as GitOps PR → human approves in Slack → ArgoCD applies → verify (or auto-rollback),
 demoed live with a chaos script and a resolution scoreboard. Before building, the user wants a design doc with
-architecture graphs and every decision the team must make. The working dir `/home/kingrani/source/devon` is empty — no code yet.
+architecture graphs and every decision the team must make. The working dir was empty — no code yet.
 
 ## Deliverable
 One HTML Artifact (private, shareable with the team) titled **"Self-Healing K8s Agent"** containing:
