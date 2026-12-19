@@ -6,6 +6,8 @@ An AI agent that notices when a workload breaks, finds the change that broke it,
 detect → diagnose ("what changed?") → fix as PR → human approves (Telegram) → ArgoCD applies → verify or revert
 ```
 
+![Devon architecture: the incident lifecycle from detect to close, the technology behind each stage, the kind cluster, the agent's stack and the closed-network swaps](media/devon.png)
+
 **Full design:** [design/DESIGN.md](design/DESIGN.md) covers every part of Devon and how it interacts with the cluster, git, the LLM, Telegram and the people approving fixes, with diagrams.
 
 | Repo | Contents |
