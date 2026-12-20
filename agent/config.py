@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     kube_context: str = "kind-devon"
     kubeconfig_read: Path = ROOT / ".work/devon-agent.kubeconfig"
     kubeconfig_gate: Path = ROOT / ".work/devon-gate.kubeconfig"
+    # Deletes pods and Jobs for cluster actions (agent/actions.py), and nothing else.
+    kubeconfig_actor: Path = ROOT / ".work/devon-actor.kubeconfig"
     # NoDecode: read "a,b" as a comma list instead of requiring JSON.
     watch_namespaces: Annotated[list[str], NoDecode] = ["demo"]
     prometheus_url: str = "http://localhost:9090"

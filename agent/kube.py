@@ -18,6 +18,7 @@ class Kube:
         self.api_client = config.new_client_from_config(config_file=str(self.kubeconfig))
         self.core = client.CoreV1Api(self.api_client)
         self.apps = client.AppsV1Api(self.api_client)
+        self.batch = client.BatchV1Api(self.api_client)
         self.discovery = client.DiscoveryV1Api(self.api_client)
         self.custom = client.CustomObjectsApi(self.api_client)
 
@@ -40,6 +41,9 @@ class Kube:
 
     def events(self, ns: str) -> list[dict]:
         return self.plain_list(self.core.list_namespaced_event(ns))
+
+    def jobs(self, ns: str) -> list[dict]:
+        return self.plain_list(self.batch.list_namespaced_job(ns))
 
     def nodes(self) -> list[dict]:
         return self.plain_list(self.core.list_node())
