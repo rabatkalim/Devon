@@ -2,9 +2,9 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
     telegram_approvers: Annotated[list[str], NoDecode] = []  # numeric user IDs and/or @usernames
+
+    # Trust mode: "trust" lets Devon apply a qualifying fix without waiting for approval.
+    # This is the mode at startup; the manager holds the live one.
+    devon_mode: Literal["notrust", "trust"] = "notrust"
+    trust_min_confidence: float = Field(0.85, ge=0, le=1)
+    trust_max_auto_per_hour: int = Field(3, ge=0)
 
     # Behaviour.
     agent_host: str = "0.0.0.0"

@@ -44,6 +44,7 @@ class IncidentManager:
         self.s, self.store, self.llm, self.tools, self.repo = s, store, llm, tools, repo
         self.githost, self.gate, self.notifier, self.kube, self.verifier = githost, gate, notifier, kube, verifier
         self.web_url = web_url
+        self.mode = s.devon_mode  # live mode; each incident keeps the mode it was opened in
         self.tasks: dict[int, asyncio.Task] = {}
         self.decisions: dict[int, asyncio.Future] = {}
         self._seen: dict[tuple, float] = {}
@@ -65,7 +66,7 @@ class IncidentManager:
                 if self._open_parent(last):
                     self._attach(last["id"], sig)  # still a downstream symptom of an open incident
                     return
-                iid = self.store.create(sig.key, sig.namespace, sig.workload, sig.severity, sig.summary)
+                iid = self.store.create(sig.key, sig.namespace, sig.workload, sig.severity, sig.summary, mode=self.mode)
                 self._attach(iid, sig)
                 inc = self.store.get(iid)
                 log.info("incident #%d opened: %s", iid, sig.summary)

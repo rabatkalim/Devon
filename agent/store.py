@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS incidents (
   triage TEXT, diagnosis TEXT, fix TEXT, gate TEXT,
   pr_url TEXT, pr_number INTEGER, merge_sha TEXT,
   approver TEXT, reject_reason TEXT, outcome TEXT,
-  attempts INTEGER DEFAULT 0, tokens INTEGER DEFAULT 0, llm_ms INTEGER DEFAULT 0, llm_calls INTEGER DEFAULT 0
+  attempts INTEGER DEFAULT 0, tokens INTEGER DEFAULT 0, llm_ms INTEGER DEFAULT 0, llm_calls INTEGER DEFAULT 0,
+  mode TEXT DEFAULT 'notrust'
 );
 CREATE TABLE IF NOT EXISTS transitions (
   incident_id INTEGER, from_state TEXT, to_state TEXT, ts REAL, note TEXT);
@@ -47,20 +48,24 @@ class Store:
         self._lock = threading.Lock()
         with self._lock:
             self._db.executescript(SCHEMA)
-            try:  # databases created before llm_calls existed
-                self._db.execute("ALTER TABLE incidents ADD COLUMN llm_calls INTEGER DEFAULT 0")
-            except sqlite3.OperationalError:
-                pass
+            # Databases created before these columns existed.
+            for col in ("llm_calls INTEGER DEFAULT 0", "mode TEXT DEFAULT 'notrust'"):
+                try:
+                    self._db.execute(f"ALTER TABLE incidents ADD COLUMN {col}")
+                except sqlite3.OperationalError:
+                    pass
 
     def _x(self, sql: str, args=()):
         with self._lock:
             return self._db.execute(sql, args)
 
     # incidents
-    def create(self, key: str, namespace: str, workload: str, severity: str, title: str) -> int:
+    def create(self, key: str, namespace: str, workload: str, severity: str, title: str,
+               mode: str = "notrust") -> int:
         now = time.time()
-        cur = self._x("INSERT INTO incidents(key,namespace,workload,state,severity,title,created,updated)"
-                      " VALUES(?,?,?,?,?,?,?,?)", (key, namespace, workload, "DETECTED", severity, title, now, now))
+        cur = self._x("INSERT INTO incidents(key,namespace,workload,state,severity,title,created,updated,mode)"
+                      " VALUES(?,?,?,?,?,?,?,?,?)",
+                      (key, namespace, workload, "DETECTED", severity, title, now, now, mode))
         iid = cur.lastrowid
         self._x("INSERT INTO transitions VALUES(?,?,?,?,?)", (iid, None, "DETECTED", now, title))
         return iid
