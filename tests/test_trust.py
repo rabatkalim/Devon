@@ -64,6 +64,8 @@ async def test_trust_applies_without_approval(make):  # noqa: F811
     tr = store.transitions(1)
     assert "AWAITING_APPROVAL" not in [t["to_state"] for t in tr]
     assert any("automatically" in t["note"] for t in tr if t["to_state"] == "APPLYING")
+    assert len(host.comments) == 1 and "without human approval" in host.comments[0][1]
+    assert "applied automatically in Trust mode, without human approval" in m.postmortem_markdown(1)
 
 
 async def test_notrust_still_asks(make):  # noqa: F811
@@ -81,6 +83,28 @@ async def test_fallback_asks_and_the_card_says_why(make):  # noqa: F811
     assert host.merged == [] and "confidence 0.8 is below 0.85" in approval_card(inc)
     await m.approve(1, "alice")
     assert (await wait_state(store, 1, {"RESOLVED"}))["approver"] == "alice"
+    assert host.comments == []
+    assert "approved by alice (Trust mode, not applied automatically: confidence 0.8" in m.postmortem_markdown(1)
+
+
+async def test_notrust_postmortem_names_the_approver(make):  # noqa: F811
+    m, store, host, _ = make(gate=BlastGate())
+    await m.on_signal(sig())
+    await wait_state(store, 1, {"AWAITING_APPROVAL"})
+    await m.approve(1, "alice")
+    await wait_state(store, 1, {"RESOLVED"})
+    md = m.postmortem_markdown(1)
+    assert "approved by alice," in md and "Trust" not in md and host.comments == []
+
+
+async def test_failed_pr_comment_does_not_block_the_fix(make):  # noqa: F811
+    m, store, host, _ = make(gate=BlastGate())
+
+    async def broken(n, body): raise RuntimeError("GitHub down")
+    host.comment = broken
+    m.mode = "trust"
+    await m.on_signal(sig())
+    assert (await wait_state(store, 1, {"RESOLVED", "ESCALATED"}))["state"] == "RESOLVED"
 
 
 async def test_switching_off_stops_an_incident_in_progress(make):  # noqa: F811

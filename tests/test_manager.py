@@ -52,10 +52,11 @@ class FakeRepo:
 
 
 class FakeHost:
-    def __init__(self): self.closed, self.merged = [], []
+    def __init__(self): self.closed, self.merged, self.comments = [], [], []
     async def open_pr(self, branch, title, body): return 7, "https://example/pr/7"
     async def merge_pr(self, n, title): self.merged.append(n); return "mergesha"
     async def close_pr(self, n, comment=""): self.closed.append((n, comment))
+    async def comment(self, n, body): self.comments.append((n, body))
 
 
 class FakeGate:

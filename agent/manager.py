@@ -337,7 +337,12 @@ class IncidentManager:
                 f"Confidence: {d.get('confidence')}{link}\n\n---\nOpened by the devon agent. Approve or reject in Telegram.")
 
     async def _apply_and_verify(self, iid: int, number: int, fix: dict, note: str = "") -> None:
-        await self._to(iid, "APPLYING", f"{note}merging PR #{number}")
+        inc = await self._to(iid, "APPLYING", f"{note}merging PR #{number}")
+        if inc["approver"] == AUTO_APPROVER:
+            try:  # the PR is the audit trail; say no human approved it
+                await self.githost.comment(number, "Applied automatically by Devon in Trust mode, without human approval.")
+            except Exception as e:
+                log.warning("#%d: could not comment on PR #%d: %s", iid, number, e)
         sha = await self.githost.merge_pr(number, f"{fix['title']} (#{number})")
         self.store.update(iid, merge_sha=sha)
         ok, detail = await self.verifier.wait_synced(sha, self.s.sync_timeout_s)
@@ -369,6 +374,12 @@ class IncidentManager:
         first = "; ".join(dict.fromkeys(s["summary"] for s in sigs[:3])) or inc["title"]
         evidence = "\n".join(f"- {e}" for e in d.get("evidence") or []) or "- n/a"
         took = int((inc["resolved"] or time.time()) - inc["created"])
+        if inc.get("approver") == AUTO_APPROVER:
+            approval = "applied automatically in Trust mode, without human approval"
+        else:
+            approval = f"approved by {inc.get('approver') or 'n/a'}"
+            if inc.get("mode") == "trust" and inc.get("trust_reason"):
+                approval += f" (Trust mode, not applied automatically: {inc['trust_reason']})"
         return (f"# Postmortem: incident #{iid} ({inc['workload']})\n\n"
                 f"## Summary\n{inc['workload']} in `{inc['namespace']}` was unhealthy for {took}s. "
                 f"{d.get('root_cause', '')}\n\n"
@@ -376,7 +387,7 @@ class IncidentManager:
                 f"## Root cause\n{d.get('root_cause', 'n/a')}\n\n"
                 f"Caused by commit `{d.get('suspect_commit') or 'n/a'}`: {d.get('suspect_change') or 'n/a'}\n\n"
                 f"Evidence:\n{evidence}\n\n"
-                f"## Fix\n{fix.get('title', 'n/a')} ({inc.get('pr_url') or 'no PR'}), approved by {inc.get('approver') or 'n/a'}, "
+                f"## Fix\n{fix.get('title', 'n/a')} ({inc.get('pr_url') or 'no PR'}), {approval}, "
                 f"merged as `{(inc.get('merge_sha') or '')[:8]}`. {fix.get('summary', '')}\n\n"
                 f"## Detection\nDetectors: {detectors}. First signals: {first}\n\n"
                 f"## Prevention\n- Review changes of class `{d.get('fix_class', 'n/a')}` carefully; this one passed review and broke {inc['workload']}.\n"
