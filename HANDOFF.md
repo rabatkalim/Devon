@@ -31,13 +31,17 @@ Known gaps: `run.sh` hasn't had a full run against a cluster yet. The scoreboard
 
 ## Hackathon features
 
-Three features, in the order we should build them. **The decisions below are agreed:** Trust still goes through a PR and is earned per fix; PVC size stays a YAML fix and PVC deletion is never automatic; the simulation runs in a sandbox namespace on the same cluster. Each step is usable on its own, so we can stop at any point and still demo.
+The features, in the order we should build them (D runs in parallel with A–C; E is a stretch goal). **The decisions below are agreed:** Trust still goes through a PR and is earned per fix; PVC size stays a YAML fix and PVC deletion is never automatic; the simulation runs in a sandbox namespace on the same cluster. Each step is usable on its own, so we can stop at any point and still demo.
 
 | # | Feature | Why it matters | Size |
 |---|---|---|---|
 | A | Trust / NoTrust modes | Shows a dial between autonomy and control; small change to the existing approval step | S |
 | B | Quick fixes (cluster actions) | Covers problems that aren't YAML: a wedged pod, a failed Job | M |
 | C | Simulate the fix before proposing it | Devon proves its diagnosis and its fix before anyone sees them, and it's what makes Trust safe | L |
+| D | One Devon per namespace | Runs in the cluster with namespace-only permissions, like production; shows it scales | M |
+| E | Eval harness (stretch) | Turns "we will measure" into real numbers: diagnosis accuracy and time to fix per fault | M |
+
+**Who does what, task by task:** [design/hackathon-plan.xlsx](design/hackathon-plan.xlsx) (Hebrew): roles and owners, 37 tasks with what to do, which files, how you know it's done, dependencies and a status column, plus a plain-language sheet on what the DevOps work is.
 
 A and B are independent, so two people can start them at once. C plugs into the gate, and A's Trust rule uses its result.
 
@@ -131,23 +135,32 @@ Before a person (or Trust mode) sees a fix, Devon runs it in a sandbox:
 
 ---
 
-## Suggested split
+### D. One Devon per namespace
 
-| Person | Owns | First milestone |
-|---|---|---|
-| 1 | A: Trust / NoTrust | Mode setting + auto-merge path + `/trust` `/notrust` |
-| 2 | B: actions | `devon-actor` RBAC + `agent/actions.py` allowlist + wedge fault |
-| 3 | C: simulation | `agent/simulate.py` reproducing `oom-limit` in a sandbox namespace |
-| 4 | Demo + pitch | Scoreboard mode badge, demo script, a recorded backup run, slides |
+Today one Devon runs on a laptop and can read the whole cluster (read-only, no Secrets; it was never admin). Production-style: Devon runs **inside the cluster**, one instance per namespace, each with a `Role` in its own namespace only.
+
+- **Agent in the cluster:** a Docker image and a Helm chart (`deploy/devon/`), one release per watched namespace, all in `devon-system`.
+- **Agent code:** use the in-cluster config when there's no kubeconfig; `NAMESPACE_SCOPED=true` skips cluster-level watches (nodes) it has no permission for; probes come from config instead of the hard-coded list; every message names its Devon (`[devon/shop]`).
+- **A second namespace, `shop`:** its own folder `shop/` in `devon-gitops` (leave `apps/` as it is) and its own ArgoCD Application.
+- **Alert routing:** Alertmanager routes by namespace to the right Devon's webhook.
+- **Fleet view:** one page showing every Devon's incidents.
+- **Out of scope for the hackathon:** cluster-level resources (nodes, volumes) and incidents that cross namespaces. Each Devon escalates what it can't see; a read-only "platform Devon" and coordination between Devons come later.
+
+**Done when** Devon for `demo` and Devon for `shop` run side by side, each fixes a fault in its own namespace, and each gets a 403 on the other's.
+
+### E. Eval harness (stretch)
+
+A script that runs every catalog fault N times through the real loop and records: correct diagnosis, correct fix, time to fix, tokens. The output is a table for the closing slide. Start once C works.
 
 ## Demo story with the new features
 
 1. NoTrust: inject `oom-limit`. The card shows "reproduced in sandbox; fixed in sandbox". Tap Approve. Resolved.
 2. Inject the wedge fault. Devon proposes deleting one pod. Tap Approve. Resolved.
 3. `/trust`. Run `make barrage`. Devon fixes the low-risk faults on its own and reports each one. The app-bug fault is still escalated to a person: Trust doesn't mean careless.
-4. Scoreboard: time to fix in NoTrust vs Trust.
+4. `demo` and `shop` side by side in the fleet view: two Devons, each limited to its own namespace.
+5. Numbers: diagnosis accuracy and time to fix from the eval, and NoTrust vs Trust.
 
 ## Things to update when the features land
 
-- README "Safety" and DESIGN.md sections 4, 8 and 9: Trust mode, the third and fourth identities, the simulation check.
+- README "Safety" and DESIGN.md sections 4, 8 and 9: Trust mode, the new identities (`devon-actor`, `devon-sim`), the simulation check, and Devon running in the cluster per namespace.
 - The architecture image (`media/devon.png`): a Trust/NoTrust switch and the sandbox. Two arrows in the current image are also slightly off: "rejected → retry" should go from Approve back to Investigate, and "still broken → git revert" should start at Verify.
