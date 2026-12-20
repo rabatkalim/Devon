@@ -22,6 +22,7 @@ from agent.notify.base import Notifier
 from agent.signals import SEVERITY_ORDER, Signal
 from agent.store import TERMINAL, Store
 from agent.tools.registry import ToolRegistry
+from agent.trust import AUTO_APPROVER, approval_reason
 from agent.verify import Verifier
 
 log = logging.getLogger("devon.manager")
@@ -216,6 +217,16 @@ class IncidentManager:
             await self.repo.commit_branch(branch, fix["new_files"], f"{fix['title']}\n\nIncident #{iid}: {diagnosis.get('root_cause', '')}")
             number, url = await self.githost.open_pr(branch, fix["title"], self._pr_body(iid, diagnosis, fix, gate))
             self.store.update(iid, pr_number=number, pr_url=url)
+            inc = self.store.get(iid)
+            if inc["mode"] == "trust":
+                auto = self.store.auto_applied_since(time.time() - 3600, AUTO_APPROVER)
+                why = approval_reason(self.s, self.mode, inc, diagnosis, fix, gate, auto)
+                self.store.update(iid, trust_reason=why)
+                if why is None:
+                    # No await before APPLYING is recorded, so parallel incidents can't exceed the hourly limit.
+                    self.store.update(iid, approver=AUTO_APPROVER)
+                    await self._apply_and_verify(iid, number, fix, "applied automatically in Trust mode; ")
+                    return
             inc = await self._to(iid, "AWAITING_APPROVAL", f"PR #{number} opened", notify=False)
             fut = asyncio.get_running_loop().create_future()
             self.decisions[iid] = fut
@@ -325,8 +336,8 @@ class IncidentManager:
                 f"**Validation gate:**\n{checks}\n\n**Blast radius:**\n{blast}\n\n"
                 f"Confidence: {d.get('confidence')}{link}\n\n---\nOpened by the devon agent. Approve or reject in Telegram.")
 
-    async def _apply_and_verify(self, iid: int, number: int, fix: dict) -> None:
-        await self._to(iid, "APPLYING", f"merging PR #{number}")
+    async def _apply_and_verify(self, iid: int, number: int, fix: dict, note: str = "") -> None:
+        await self._to(iid, "APPLYING", f"{note}merging PR #{number}")
         sha = await self.githost.merge_pr(number, f"{fix['title']} (#{number})")
         self.store.update(iid, merge_sha=sha)
         ok, detail = await self.verifier.wait_synced(sha, self.s.sync_timeout_s)

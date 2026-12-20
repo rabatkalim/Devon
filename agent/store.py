@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS incidents (
   pr_url TEXT, pr_number INTEGER, merge_sha TEXT,
   approver TEXT, reject_reason TEXT, outcome TEXT,
   attempts INTEGER DEFAULT 0, tokens INTEGER DEFAULT 0, llm_ms INTEGER DEFAULT 0, llm_calls INTEGER DEFAULT 0,
-  mode TEXT DEFAULT 'notrust'
+  mode TEXT DEFAULT 'notrust', trust_reason TEXT
 );
 CREATE TABLE IF NOT EXISTS transitions (
   incident_id INTEGER, from_state TEXT, to_state TEXT, ts REAL, note TEXT);
@@ -49,7 +49,7 @@ class Store:
         with self._lock:
             self._db.executescript(SCHEMA)
             # Databases created before these columns existed.
-            for col in ("llm_calls INTEGER DEFAULT 0", "mode TEXT DEFAULT 'notrust'"):
+            for col in ("llm_calls INTEGER DEFAULT 0", "mode TEXT DEFAULT 'notrust'", "trust_reason TEXT"):
                 try:
                     self._db.execute(f"ALTER TABLE incidents ADD COLUMN {col}")
                 except sqlite3.OperationalError:
@@ -140,6 +140,10 @@ class Store:
     def prs_since(self, since: float) -> int:
         return self._x("SELECT COUNT(*) FROM incidents WHERE pr_number IS NOT NULL AND updated>=?",
                        (since,)).fetchone()[0]
+
+    def auto_applied_since(self, since: float, approver: str) -> int:
+        return self._x("SELECT COUNT(DISTINCT i.id) FROM incidents i JOIN transitions t ON t.incident_id=i.id"
+                       " WHERE i.approver=? AND t.to_state='APPLYING' AND t.ts>=?", (approver, since)).fetchone()[0]
 
     @staticmethod
     def _row(row) -> dict | None:
