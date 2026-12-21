@@ -224,6 +224,7 @@ function stepText(s) {
   if (s.kind === "tool") return TOOL[s.name] || `Running ${s.name}`;
   if (s.kind === "evidence") return "Evidence pack assembled";
   if (s.kind === "diagnosis") return "Model diagnosed the incident";
+  if (s.kind === "memory") return `Memory: ${s.name}`;
   if (s.kind === "second_opinion") return `Blind second opinion ${s.name}`;
   if (s.kind === "gate") return "Validation gate ran";
   if (s.kind === "action") return `Cluster action: ${s.name}`;

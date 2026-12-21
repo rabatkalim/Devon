@@ -80,6 +80,7 @@ make scenarios              # every catalog fault end to end (needs `make up` + 
 | Incident manager | `agent/manager.py`, `agent/store.py` | State machine in SQLite. One incident per workload; signals merge into it. |
 | Evidence pack | `agent/evidence.py` | Gathers what an investigation almost always needs (pods, events, logs, recent commits + diffs, ArgoCD, metrics, runbook, manifests) without the model. |
 | LLM | `agent/llm/` | One OpenAI-compatible client. A single call reads the evidence pack and returns triage + diagnosis + fix; tools are there for rare follow-ups. |
+| Memory | `agent/memory.py` | Lessons from finished incidents and rules from the team, in SQLite. No model call. |
 | Read-only tools | `agent/tools/readonly.py` | `k8s_get`, `k8s_events`, `k8s_logs`, `prom_query`, `git_log`, `git_show`, `read_manifest`, `argocd_status`, `runbook_search`. |
 | Validation gate | `agent/gate/` | Field-level fix allowlist, kustomize render, kubeconform, server-side dry run, policies, blast radius. |
 | Approvals | `agent/notify/` | Telegram bot (inline buttons, approver allowlist) or the scoreboard's web page. |
@@ -111,6 +112,16 @@ A typical incident is **one call of about 4–5K tokens**; the scoreboard API re
 - In the cluster (`./run.sh --in-cluster`, Helm chart `deploy/devon`) there is one Devon per namespace, each with Roles in its own namespace only (and read access to its own ArgoCD Application): no ClusterRole, no Secrets.
 - `API_TOKEN` protects approve, reject and clear on the scoreboard, and `WEBHOOK_TOKEN` protects the alert webhook. Both are empty by default (fine on a laptop; the agent warns); set them before the page is reachable from other machines.
 - Logs and events are passed to the model as data, and the model's tools cannot write.
+
+## Memory: learning from past incidents
+
+- **Lessons.** Every resolved or escalated incident becomes a lesson: the cause, what fixed it, and what was refused (a human's rejection and reason, a failed check, a fix that didn't help). Before each investigation the model gets up to three similar ones, scored by workload, symptoms and files. The scoreboard and the approval card show which ("Remembered #5").
+- **Team rules.** Rejecting a fix with a reason makes that reason a standing rule. Approvers can also add one with `/remember <rule>` and drop one with `/forget <n>` in Telegram; `/rules` lists them.
+- **A hint, not a permission.** No check reads the memory: a fix that worked before goes through the same gate, levels and approvals.
+- **The blind second opinion doesn't get it**, because past lessons are Devon's own earlier answers.
+- **Postmortems** are still committed to `runbooks/postmortems/` for people. The model can search them, but they no longer push the team's runbook out of the evidence.
+
+The memory lives in Devon's database (`DB_PATH`), so deleting that file erases it.
 
 ## Research basis
 

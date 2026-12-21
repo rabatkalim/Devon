@@ -89,6 +89,7 @@ flowchart LR
 | Incident manager | `agent/manager.py` | Groups signals into incidents and drives each one through the state machine | all agent parts |
 | Store | `agent/store.py` | SQLite: incidents, transitions, signals, steps, token use | manager, verifier, web |
 | Evidence pack | `agent/evidence.py` | Gathers the facts almost every investigation needs, without the model | read-only tools |
+| Memory | `agent/memory.py` | Lessons from finished incidents and team rules, added to each investigation as a hint; never read by a check or the blind second opinion | SQLite |
 | Read-only tools | `agent/tools/readonly.py`, `registry.py` | `k8s_get`, `k8s_events`, `k8s_logs`, `prom_query`, `git_log`, `git_show`, `read_manifest`, `argocd_status`, `runbook_search` | Kubernetes API, Prometheus, gitops clone |
 | LLM client | `agent/llm/client.py`, `prompts.py` | OpenAI-compatible calls with JSON output, tool calls and rate-limit backoff | LLM endpoint |
 | Validation gate | `agent/gate/validate.py`, `allowlist.py`, `infra/policies/` | Six checks every fix must pass before a person sees it | Kubernetes API (dry run only), kustomize, kubeconform, kyverno |
