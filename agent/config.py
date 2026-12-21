@@ -98,7 +98,7 @@ class Settings(BaseSettings):
     max_tool_calls: int = 3  # follow-ups only; the evidence pack covers the usual fetches
     max_prs_per_hour: int = 5
     max_fix_attempts: int = 2
-    min_confidence: float = 0.7
+    min_confidence: float = Field(0.7, ge=0, le=1)
     # Simulation (agent/simulate.py): try the fix in a sandbox namespace before anyone sees it.
     # Needs the devon-sim identity and its guard policy (infra/rbac/sim.yaml).
     simulate: bool = False
