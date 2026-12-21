@@ -140,6 +140,7 @@ sed "s#GITOPS_REPO_URL#${GITOPS_REPO_URL}#" infra/argocd/app.yaml | k apply -f -
 for _ in $(seq 1 60); do k get ns demo >/dev/null 2>&1 && break; sleep 5; done
 k get ns demo >/dev/null 2>&1 || { echo "ArgoCD never created namespace demo: check the repo URL and token (kubectl -n argocd get applications demo -o yaml)" >&2; exit 1; }
 k apply -f infra/rbac/agent.yaml >/dev/null
+k apply -f infra/rbac/sim.yaml >/dev/null   # sandbox identity + guard policy; used only when SIMULATE=true
 KUBE_CONTEXT="$CTX" infra/kubeconfigs.sh
 for _ in $(seq 1 60); do k -n demo get deploy/api deploy/frontend >/dev/null 2>&1 && break; sleep 5; done
 k -n demo rollout status deploy/api --timeout=5m

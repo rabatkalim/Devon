@@ -19,10 +19,14 @@ def approval_reason(s: Settings, live_mode: str, inc: dict, diagnosis: dict, fix
         return "a human rejected an earlier fix for this incident"
     if not gate.get("passed"):
         return "the validation gate did not pass"
-    # The simulation check doesn't exist yet. Once the gate reports one, it must have proved the fix.
+    # With SIMULATE on, the sandbox must have proved both the diagnosis and the fix. A fix it could not
+    # simulate (PVC faults, sandbox unavailable) goes to a human. With SIMULATE off, nothing changes.
     sim = next((c for c in gate.get("checks", []) if c.get("name") == "simulation"), None)
-    if sim and not (sim.get("ok") and sim.get("reproduced") and sim.get("fixed")):
-        return "the simulation did not prove the fix"
+    if sim and not (sim.get("skipped") and sim.get("reason") == "disabled"):
+        if sim.get("skipped"):
+            return f"the fix could not be simulated ({sim.get('detail') or sim.get('reason')})"
+        if not (sim.get("ok") and sim.get("reproduced") and sim.get("fixed")):
+            return "the simulation did not prove the fix"
     blast = gate.get("blast_radius") or []
     if not blast:
         return "the blast radius is unknown"

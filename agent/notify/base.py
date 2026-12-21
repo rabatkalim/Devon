@@ -55,6 +55,9 @@ def approval_card(inc: dict, web_url: str = "", name: str = "") -> str:
     checks = " ".join(f"{'✅' if c['ok'] else '❌'}{e(c['name'])}" for c in gate.get("checks", []))
     if checks:
         lines.append(f"<b>Checks:</b> {checks}")
+    sim = next((c for c in gate.get("checks", []) if c.get("name") == "simulation"), None)
+    if sim and sim.get("reason") != "disabled":
+        lines.append(f"<b>Sandbox:</b> {e(sim.get('detail') or '')}")
     if gate.get("blast_radius"):
         lines.append(f"<b>Blast radius:</b> {e('; '.join(gate['blast_radius']))}")
     lines.append(f"<b>Confidence:</b> {d.get('confidence', '?')}")

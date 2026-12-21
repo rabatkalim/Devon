@@ -68,7 +68,7 @@ def test_cluster_action_trust_rule(kw, expected):
 
 
 class BlastGate(FakeGate):
-    async def run(self, repo_dir, old, new):
+    async def run(self, repo_dir, old, new, **kw):
         r = GateResult(blast_radius=list(GATE["blast_radius"]))
         r.add("allowlist", True, "ok")
         return r
