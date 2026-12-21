@@ -163,6 +163,23 @@ async def test_a_conflicting_revert_leaves_the_clone_usable(tmp_path, remote):
     assert head == sh(seed, "rev-parse", "HEAD") and r.read("apps/a.yaml") == "v: 3\n"
 
 
+async def test_changed_since_sees_new_manifests_but_not_postmortems(tmp_path, remote):
+    origin, seed = remote
+    r = repo_for(tmp_path, origin)
+    base = await r.sync()
+    (seed / "runbooks").mkdir()
+    (seed / "runbooks/pm.md").write_text("x\n")
+    sh(seed, "add", "-A")
+    sh(seed, "commit", "-qm", "postmortem")
+    sh(seed, "push", "-q", "origin", "HEAD:main")
+    assert await r.changed_since(base, "apps") == []
+    (seed / "apps/a.yaml").write_text("v: 2\n")
+    sh(seed, "commit", "-qam", "someone edits the manifest")
+    sh(seed, "push", "-q", "origin", "HEAD:main")
+    assert await r.changed_since(base, "apps") == ["apps/a.yaml"]
+    assert r.read("apps/a.yaml") == "v: 1\n"  # the checkout other incidents read is untouched
+
+
 async def test_pr_branches_never_touch_the_main_checkout(tmp_path, remote):
     origin, _ = remote
     r = repo_for(tmp_path, origin)

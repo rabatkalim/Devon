@@ -7,8 +7,11 @@ failure, a revert). recall() finds the lessons that match a new incident by plai
 no embeddings, so it's predictable and easy to explain why #5 was recalled.
 
 Rules: standing instructions from approvers: every rejection reason becomes one, and approvers can
-add (/remember) or drop (/forget) them in Telegram. Both go into the evidence pack, as evidence
+add (/remember) or drop (/forget) them in Telegram. Both are added after the evidence pack, as evidence
 from this team's history; the prompt says current evidence wins when they disagree.
+
+Memory is a hint, never a permission: no gate or Trust check reads it, and the blind second opinion
+(agent/second_opinion.py) never gets it, because past lessons are Devon's own earlier answers.
 """
 
 from __future__ import annotations
@@ -28,11 +31,14 @@ CREATE TABLE IF NOT EXISTS rules (
 """
 MAX_RULES = 20          # newest first; older rules drop out of the prompt (still listed by /rules)
 MAX_RULE_CHARS = 300
+# What differs between repeats of the same incident: PR numbers, times, pod names, a CronJob's run number.
+_VARIES = re.compile(r"PR #\d+|\b(?:\d+m)?\d+s\b|\b[Pp]od[/ ]\S+|-\d{6,}\b")
 MIN_SCORE = 4           # e.g. same workload + one shared symptom, or two shared symptoms/files
 
 
 def _short(text: str, n: int) -> str:
-    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    """One line that SQLite can store, whatever the model or a person wrote."""
+    text = re.sub(r"\s+", " ", str(text or "")).strip().encode("utf-8", "replace").decode()
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
@@ -65,9 +71,9 @@ class Memory:
         for t in tr:
             note = t["note"] or ""
             if t["to_state"] == "INVESTIGATING" and note.startswith("rejected by"):
-                failed.append(f"human {note}")                        # "human rejected by rani: reason"
+                failed.append(f"human {_short(note, 200)}")                        # "human rejected by rani: reason"
             elif t["to_state"] == "ROLLED_BACK":
-                failed.append(f"fix applied but reverted: {note}")
+                failed.append(f"fix applied, but it did not help: {_short(note, 160)}")  # the revert itself may have failed
         seen_checks = set()
         for st in self.store.steps(iid):
             if st["kind"] != "gate":
@@ -85,14 +91,14 @@ class Memory:
 
         worked = ""
         if outcome == "resolved":
-            how = fix.get("title") or "fix"
+            how = _short(fix.get("title") or "fix", 160)
             via = f" (PR #{inc['pr_number']})" if inc.get("pr_number") else (" (cluster action)" if inc.get("actions") else "")
             worked = f"{how}{via}, verified in {_dur((inc['resolved'] or 0) - inc['created'])}"
         lesson = {
             "incident_id": iid, "ts": time.time(), "namespace": inc["namespace"], "workload": inc["workload"],
             "symptoms": sorted({s["symptom"] for s in self.store.signals(iid)}),
             "files": sorted((fix.get("new_files") or {}).keys()),
-            "fix_class": d.get("fix_class") or "", "outcome": outcome,
+            "fix_class": _short(d.get("fix_class"), 40), "outcome": outcome,
             "root_cause": _short(d.get("root_cause"), 300), "worked": worked, "failed": failed[:5],
             "duration": ((inc["resolved"] or time.time()) - inc["created"]),
         }
@@ -144,17 +150,29 @@ class Memory:
     def recall(self, namespace: str, workload: str, symptoms: set[str], files: set[str] = frozenset(),
                exclude: int | None = None, k: int = 3) -> list[tuple[int, dict]]:
         """Past lessons like this incident, best first: same workload +3, each shared symptom +2, each
-        shared file +2. Ties: lessons with something refused first (the costliest to forget), then newest."""
+        shared file +2 (not network policies: every incident lists those). Ties: lessons with something
+        refused first (the costliest to forget), then newest.
+        Repeats with the same result are one lesson (the newest) with a count in "times", so they
+        can't push a different lesson out."""
         scored = []
         for les in self.lessons():
             if les["incident_id"] == exclude or les["namespace"] != namespace:
                 continue
             score = (3 if les["workload"] == workload else 0) + 2 * len(set(les["symptoms"]) & set(symptoms)) \
-                + 2 * len(set(les["files"]) & set(files))
+                + 2 * sum("/network/" not in f for f in set(les["files"]) & set(files))
             if score >= MIN_SCORE:
                 scored.append((score, bool(les["failed"]), les["ts"], les))
         scored.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
-        return [(s, les) for s, _, _, les in scored[:k]]
+        found: dict[tuple, tuple[int, dict]] = {}
+        for score, _, _, les in scored:
+            key = (les["workload"], tuple(les["symptoms"]), tuple(les["files"]), les["fix_class"], les["outcome"],
+                   _VARIES.sub("", les["worked"]),
+                   tuple(_VARIES.sub("", f) for f in les["failed"]))
+            if key in found:
+                found[key][1]["times"] += 1
+            else:
+                found[key] = (score, {**les, "times": 1})
+        return list(found.values())[:k]
 
     def evidence(self, namespace: str, workload: str, symptoms: set[str], files: set[str] = frozenset(),
                  exclude: int | None = None) -> tuple[str, list[int]]:
@@ -165,8 +183,9 @@ class Memory:
             lines = []
             for _, les in hits:
                 ids.append(les["incident_id"])
-                line = (f"- #{les['incident_id']} {les['workload']} ({', '.join(les['symptoms'][:4]) or 'n/a'}) -> "
-                        f"{les['outcome']}. Cause: {les['root_cause'] or 'n/a'}")
+                line = (f"- #{les['incident_id']} {les['workload']} ({', '.join(les['symptoms'][:4]) or 'n/a'}"
+                        f"{', same result %d times' % les['times'] if les['times'] > 1 else ''}) -> "
+                        f"{les['outcome']}. {'Latest cause' if les['times'] > 1 else 'Cause'}: {les['root_cause'] or 'n/a'}")
                 if les["worked"]:
                     line += f" What fixed it: {les['worked']}."
                 for f in les["failed"][:3]:
