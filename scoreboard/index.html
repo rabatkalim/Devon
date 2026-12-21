@@ -42,8 +42,9 @@ ol, ul { list-style: none; }
 
 /* top bar */
 .top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; padding: 12px 24px; }
-.brand { display: inline-flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 700; color: var(--ink); text-decoration: none; }
-.brand img { width: 73px; height: 34px; }
+/* The lettering is white, so the logo always sits on the dark theme's background: a plate in light, invisible in dark */
+.brand img { display: block; box-sizing: content-box; width: 97px; height: 48px; padding: 5px 9px; border-radius: 10px; background: #0d1a1f; }
+.who { font-size: 22px; font-weight: 700; } .who:empty { display: none; }
 .back { display: inline-flex; align-items: center; gap: 8px; padding: 6px 0; font-weight: 600; text-decoration: none; }
 .back:hover span { text-decoration: underline; }
 .back svg { width: 10px; height: 17px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
@@ -254,10 +255,9 @@ dialog h2 { font-size: 22px; line-height: 1.3; margin-bottom: 8px; }
 </head>
 <body>
 <header class="top">
+  <a class="brand" id="brand" href="#"><img src="/devon-logo.png" alt="Devon" width="97" height="48"></a>
   <a class="back" id="back" href="/" hidden data-help="All Devons" data-text="Back to the list, to open another Devon."><svg viewBox="0 0 12 20" aria-hidden="true"><path d="M10 2 2 10l8 8"/></svg><span>All Devons</span><em hidden></em></a>
-  <a class="brand" id="brand" href="#">
-    <img src="/logo.png" alt="" width="73" height="34">
-    <span id="who">Devon</span></a>
+  <span class="who" id="who"></span>
   <nav class="views" aria-label="Pages"><a href="#" id="to-incidents" data-help="Incidents" data-text="What broke, the fix Devon proposes, and the button to approve it.">Incidents</a><a href="#overview" id="to-overview" data-help="Overview" data-text="How things went over a period: what was fixed, how fast, and why things broke.">Overview</a><a href="#ask" id="to-ask" data-help="Ask" data-text="Type a question about past problems and fixes. Asking never changes anything.">Ask</a></nav>
   <span class="status" id="status" role="status">Connecting…</span>
   <div class="autonomy" id="autonomy" role="group" aria-labelledby="autonomy-l" hidden>

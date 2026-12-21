@@ -124,11 +124,14 @@ def test_fleet_page_is_served(monkeypatch):
     assert r.status_code == 200 and "All Devons" in r.text
 
 
-def test_board_shows_the_logo_and_the_logo_is_served(monkeypatch):
+def test_every_page_starts_with_the_logo_and_the_logo_is_served(monkeypatch):
     c = fleet_client(monkeypatch, ["http://shop:8088"])
-    # An absolute address: the same page is served at /, /board and /d/<key>/.
-    assert '<img src="/logo.png"' in c.get("/board").text and '<img src="/logo.png"' in c.get("/d/shop/").text
-    r = c.get("/logo.png")
+    for page in ("/", "/board", "/d/shop/"):
+        body = c.get(page).text.split("<body>")[1]
+        # Absolute addresses: the same board is served at /board and /d/<key>/. The logo comes before anything else.
+        assert '<img src="/devon-logo.png" alt="Devon"' in body
+        assert body.index("/devon-logo.png") < min(body.index(x) for x in ("All Devons", "Choose a Devon", "<h1", "<nav") if x in body), page
+    r = c.get("/devon-logo.png")
     assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content.startswith(b"\x89PNG")
 
 
