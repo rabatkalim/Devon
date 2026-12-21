@@ -114,14 +114,6 @@ class Store:
         ph = ",".join("?" * len(TERMINAL))
         return [self._row(r) for r in self._x(f"SELECT * FROM incidents WHERE state NOT IN ({ph})", tuple(TERMINAL))]
 
-    def finished(self, namespace: str, before: int, limit: int = 200) -> list[dict]:
-        """Finished incidents of a namespace older than `before`, newest first, each with its set of symptoms."""
-        ph = ",".join("?" * len(TERMINAL))
-        rows = self._x("SELECT i.*, (SELECT GROUP_CONCAT(DISTINCT symptom) FROM signals WHERE incident_id=i.id) symptoms"
-                       " FROM incidents i WHERE namespace=? AND id<? AND state IN (" + ph + ")"
-                       " ORDER BY id DESC LIMIT ?", (namespace, before, *TERMINAL, limit)).fetchall()
-        return [{**self._row(r), "symptoms": set((r["symptoms"] or "").split(",")) - {""}} for r in rows]
-
     def update(self, iid: int, **fields) -> None:
         if not fields:
             return

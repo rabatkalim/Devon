@@ -224,7 +224,6 @@ function stepText(s) {
   if (s.kind === "tool") return TOOL[s.name] || `Running ${s.name}`;
   if (s.kind === "evidence") return "Evidence pack assembled";
   if (s.kind === "diagnosis") return "Model diagnosed the incident";
-  if (s.kind === "memory") return `Remembered ${s.name}`;
   if (s.kind === "second_opinion") return `Blind second opinion ${s.name}`;
   if (s.kind === "gate") return "Validation gate ran";
   if (s.kind === "action") return `Cluster action: ${s.name}`;
@@ -267,7 +266,6 @@ function facts(i) {
     const meter = v == null ? "Unknown" : `<span class="meter ${score < i.trust_min_confidence ? "low" : ""}"><u style="--v:${v}%"></u>${v}%</span>`;
     f.push(`<div class="fact" title="Model estimate. Both scores must meet the Trust threshold of ${esc(i.trust_min_confidence)}."><small>${label}</small>${meter}</div>`);
   }
-  if (i.memory) f.push(`<div class="fact" title="Shown to the model as a hint: what was tried before and how it ended."><small>Memory</small><span>${esc(i.memory)}</span></div>`);
   if (i.second_opinion) f.push(`<div class="fact" title="Trust mode: a second model call diagnosed the same evidence without seeing the first answer."><small>Blind second opinion</small><span>${esc(i.second_opinion[0].toUpperCase() + i.second_opinion.slice(1))}</span></div>`);
   if (i.fix_class && i.fix_class !== "none") f.push(`<div class="fact"><small>Fix type</small><span>${esc(i.fix_class)}</span></div>`);
   if (i.fix_risk) f.push(`<div class="fact"><small>Risk</small><span>${esc(i.fix_risk)}</span></div>`);

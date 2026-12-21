@@ -80,7 +80,6 @@ make scenarios              # every catalog fault end to end (needs `make up` + 
 | Incident manager | `agent/manager.py`, `agent/store.py` | State machine in SQLite. One incident per workload; signals merge into it. |
 | Evidence pack | `agent/evidence.py` | Gathers what an investigation almost always needs (pods, events, logs, recent commits + diffs, ArgoCD, metrics, runbook, manifests) without the model. |
 | LLM | `agent/llm/` | One OpenAI-compatible client. A single call reads the evidence pack and returns triage + diagnosis + fix; tools are there for rare follow-ups. |
-| Memory | `agent/history.py` | Finds similar past incidents and tells the model which fixes worked, were rejected (and why) or didn't help. |
 | Read-only tools | `agent/tools/readonly.py` | `k8s_get`, `k8s_events`, `k8s_logs`, `prom_query`, `git_log`, `git_show`, `read_manifest`, `argocd_status`, `runbook_search`. |
 | Validation gate | `agent/gate/` | Field-level fix allowlist, kustomize render, kubeconform, server-side dry run, policies, blast radius. |
 | Approvals | `agent/notify/` | Telegram bot (inline buttons, approver allowlist) or the scoreboard's web page. |
@@ -112,15 +111,6 @@ A typical incident is **one call of about 4–5K tokens**; the scoreboard API re
 - In the cluster (`./run.sh --in-cluster`, Helm chart `deploy/devon`) there is one Devon per namespace, each with Roles in its own namespace only (and read access to its own ArgoCD Application): no ClusterRole, no Secrets.
 - `API_TOKEN` protects approve, reject and clear on the scoreboard, and `WEBHOOK_TOKEN` protects the alert webhook. Both are empty by default (fine on a laptop; the agent warns); set them before the page is reachable from other machines.
 - Logs and events are passed to the model as data, and the model's tools cannot write.
-
-## Memory: learning from past incidents
-
-Before each investigation, Devon looks in its own incident history (SQLite) for finished incidents in the same namespace that share a symptom, the same workload first. The model gets up to three, each with its latest fixes and how they ended: **worked**, **rejected by a human** (with the reason), or **didn't help**. This costs no extra model call.
-
-- **It is a hint, not a permission.** No check reads it: a fix that worked before goes through the same gate, levels and approvals.
-- **The blind second opinion doesn't get it**, because past diagnoses are Devon's own earlier answers.
-- **Postmortems** are still committed to `runbooks/postmortems/` for people. The model can search them with `runbook_search`, but they no longer push the team's runbook out of the evidence.
-- The history lives in Devon's database (`DB_PATH`), so deleting that file erases it.
 
 ## Research basis
 

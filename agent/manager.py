@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 
 from agent.actions import Actor, action_scope, check as check_actions, describe
 from agent.complexity import Assessment, confidence, describe_assessment, describe_scores, manifest_assessment
-from agent import history, second_opinion
+from agent import second_opinion
 from agent.config import Settings
 from agent.evidence import COMMIT_LOOKBACK_S, collect as collect_evidence
 from agent.gate.validate import Gate
@@ -395,15 +395,7 @@ class IncidentManager:
         others = [o for o in self.store.open_incidents() if o["id"] != iid]
         pack, old_files = await collect_evidence(inc, self.tools, self.kube, self.repo, self.s.gitops_apps_path,
                                                  self._signal_digest(iid), others, on_step)
-        # `pack` stays pure evidence for the blind second opinion; only this investigation gets the memory.
-        user = pack
-        try:
-            if past := history.similar(self.store, inc):
-                lessons = history.describe(past)
-                self.store.add_step(iid, "memory", f"{len(past)} similar past incident{'s' if len(past) > 1 else ''}", lessons)
-                user += f"\n\n## Similar past incidents (what was tried and how it ended)\n{lessons}"
-        except Exception:  # a hint must never stop an investigation
-            log.exception("#%d: could not recall past incidents", iid)
+        user = pack  # `pack` stays pure evidence for the blind second opinion
         if feedback:
             user += f"\n\n## IMPORTANT, from the previous attempt\n{feedback}"
         self.store.add_step(iid, "evidence", "pack", f"{len(user)} chars, {len(old_files)} manifest files")
