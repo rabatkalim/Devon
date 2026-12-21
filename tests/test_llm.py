@@ -186,3 +186,51 @@ async def test_a_short_limit_is_retried_then_reported(monkeypatch):
     with pytest.raises(LLMError, match="rate limit on fast; free again in 7 s"):
         await llm.text("s", "u")
     assert len(calls) == 5 and waits == [7, 7, 7, 7]  # no pointless wait after the last try
+
+
+def bad_request(message, code=None):
+    import httpx
+    from openai import BadRequestError
+    resp = httpx.Response(400, request=httpx.Request("POST", "http://x"))
+    return BadRequestError(message, response=resp, body={"message": message, "code": code})
+
+
+GROQ_JSON = "Failed to validate JSON. Please adjust your prompt. See 'failed_generation' for more details."
+
+
+class Scripted(FakeClient):
+    """Each response is returned, or raised when it is an exception."""
+    async def create(self, **kw):
+        r = await super().create(**kw)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+
+@pytest.mark.parametrize("err", [bad_request(GROQ_JSON), bad_request("x", "json_validate_failed")])
+async def test_invalid_json_from_strict_mode_is_asked_again_without_it(err):
+    """Regression: one invalid answer ended the incident as "LLM unavailable"."""
+    fake = Scripted([msg(tool_calls=[call("echo", {"text": "seen"})]), err, msg(content='Here it is: {"done": true}')])
+    llm = LLM("", "", "fast", "smart", client=fake)
+    assert await llm.run_tools("sys", "user", registry([]), max_calls=1, usage=Usage()) == {"done": True}
+    strict, plain = fake.requests[1:]
+    assert "response_format" in strict and "response_format" not in plain and strict["messages"] == plain["messages"]
+
+
+async def test_a_final_answer_without_json_gets_one_correction():
+    fake = Scripted([msg(content="I think it is the limit"), msg(content='{"cut": "off'), msg(content='{"done": true}')])
+    assert await LLM("", "", "fast", "smart", client=fake).run_tools("sys", "user", registry([]), usage=Usage()) == {"done": True}
+    assert "not a valid JSON object" in fake.requests[-1]["messages"][-1]["content"]
+
+
+async def test_a_model_that_never_writes_json_is_given_up_on():
+    fake = Scripted([bad_request(GROQ_JSON), msg(content="no"), bad_request(GROQ_JSON), msg(content="still no")])
+    with pytest.raises(LLMError, match="did not return JSON"):
+        await LLM("", "", "fast", "smart", client=fake).json("s", "u")
+    assert fake.responses == []  # four requests at most
+
+
+async def test_other_bad_requests_are_still_not_retried():
+    fake = Scripted([bad_request("model `x` does not exist")])
+    with pytest.raises(LLMError, match="does not exist"):
+        await LLM("", "", "fast", "smart", client=fake).json("s", "u")
