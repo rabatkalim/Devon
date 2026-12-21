@@ -61,7 +61,7 @@ class FakeHost:
 
 class FakeGate:
     def __init__(self, ok=True): self.ok = ok
-    async def run(self, repo_dir, old, new):
+    async def run(self, repo_dir, old, new, **kw):
         r = GateResult()
         r.add("allowlist", self.ok, "ok" if self.ok else "nope")
         return r
@@ -235,7 +235,7 @@ async def test_happy_path_uses_one_model_call(make):
 class FlakyGate(FakeGate):
     """Fails the first proposal, accepts the corrected one."""
     def __init__(self): self.runs = 0
-    async def run(self, repo_dir, old, new):
+    async def run(self, repo_dir, old, new, **kw):
         self.runs += 1
         r = GateResult()
         r.add("dry-run", self.runs > 1, "invalid" if self.runs == 1 else "ok")

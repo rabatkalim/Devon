@@ -32,6 +32,10 @@ ESCALATED_QUIET_S = 300  # an escalated problem that keeps signalling stays with
 SIGNAL_DEDUP_S = 60
 
 
+def sim_check(gate: dict | None) -> dict | None:
+    return next((c for c in (gate or {}).get("checks") or [] if c.get("name") == "simulation"), None)
+
+
 def utc(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
@@ -235,7 +239,7 @@ class IncidentManager:
 
             fix, gate = await self._propose_fix(iid, diagnosis, old_files, usage)
             if fix is None:
-                feedback = f"Previous fix attempt failed validation: {json.dumps(gate.get('checks'))[:1500]}"
+                feedback = self._gate_feedback(gate)
                 continue
 
             branch = f"devon/incident-{iid}-{attempt}"
@@ -341,7 +345,9 @@ class IncidentManager:
                     new_files[p] = c
             fix["new_files"] = new_files
             fix.setdefault("title", f"{inc['workload']}: fix {diagnosis.get('fix_class')}")
-            gate = await self.gate.run(self.repo.dir, {p: old_files.get(p) for p in new_files}, new_files)
+            context = {"id": iid, "attempt": (inc.get("attempts") or 1) * 10 + attempt, "workload": inc["workload"],
+                       "symptoms": {s["symptom"] for s in self.store.signals(iid)}, "fix_class": diagnosis.get("fix_class")}
+            gate = await self.gate.run(self.repo.dir, {p: old_files.get(p) for p in new_files}, new_files, incident=context)
             gate_res = gate.to_dict()
             self.store.update(iid, fix={k: v for k, v in fix.items() if k != "files"}, gate=gate_res)
             self.store.add_step(iid, "gate", "validation", json.dumps(gate.checks))
@@ -350,7 +356,28 @@ class IncidentManager:
                 return fix, gate_res
             feedback = "\n".join(f"{c['name']}: {c['detail']}" for c in gate.checks if not c["ok"])
             log.info("#%d gate failed (attempt %d): %s", iid, attempt + 1, feedback[:300])
+            sim = sim_check(gate_res)
+            if sim and not sim.get("ok"):
+                self.store.add_step(iid, "simulation", "sandbox", sim.get("detail", ""))
+                if sim.get("reproduced") is False:
+                    # The broken state didn't break in the sandbox: the diagnosis is in doubt, not just the
+                    # edit. Go back to the investigation instead of asking FIXER for another edit.
+                    break
         return None, gate_res
+
+    @staticmethod
+    def _gate_feedback(gate: dict) -> str:
+        """What the next investigation is told about a fix that didn't pass the gate."""
+        sim = sim_check(gate)
+        if sim and not sim.get("ok") and sim.get("reproduced") is False:
+            return ("Your diagnosis could not be confirmed. Devon deployed the current manifests into a sandbox and "
+                    f"the problem did NOT appear: {sim.get('detail', '')[:800]}. Re-check the evidence: the cause may be "
+                    "something the manifests don't show (runtime state, a different workload or commit). If you can't "
+                    "find a config cause, set fix_class to none and escalate.")
+        if sim and not sim.get("ok") and sim.get("reproduced"):
+            return ("The problem reproduced in a sandbox, but your fix did NOT make it go away there: "
+                    f"{sim.get('detail', '')[:800]}. Propose a different fix.")
+        return f"Previous fix attempt failed validation: {json.dumps(gate.get('checks'))[:1500]}"
 
     # ---------------------------------------------------------- cluster actions
     def _get_actor(self) -> Actor:

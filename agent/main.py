@@ -67,7 +67,11 @@ async def main() -> None:
     tools = build_tools(s.kubeconfig_read, repo, s.prometheus_url, s.gitops_apps_path, s.argocd_namespace,
                         s.argocd_app, ns, allowed_namespaces=s.watch_namespaces if s.namespace_scoped else None)
     llm = LLM(s.llm_base_url, s.llm_api_key, s.model_fast, s.model_smart, s.llm_reasoning_effort, s.llm_max_concurrency)
-    gate = Gate(s.kubeconfig_gate, s.watch_namespaces[0], s.policies_dir, s.bin_dir, s.gitops_apps_path)
+    simulator = None
+    if s.simulate:
+        from agent.simulate import Simulator
+        simulator = Simulator(s.kubeconfig_sim, s.probes, s.sim_window_s, s.sim_healthy_s, max_age_s=s.sim_max_age_s)
+    gate = Gate(s.kubeconfig_gate, s.watch_namespaces[0], s.policies_dir, s.bin_dir, s.gitops_apps_path, simulator)
     web_url = _web_url(s)
     if s.telegram_bot_token and s.telegram_chat_id:
         from agent.notify.telegram import TelegramNotifier
@@ -90,6 +94,9 @@ async def main() -> None:
         asyncio.create_task(run_log_tail(kube, s.watch_namespaces, s.log_poll_s, s.log_errors_to_signal, manager.emit, health)),
         asyncio.create_task(run_prober(kube, targets, s.probe_interval_s, s.probe_failures_to_signal, manager.emit, health)),
     ]
+    if simulator:
+        from agent.simulate import run_sim_sweep
+        bg.append(asyncio.create_task(run_sim_sweep(simulator, s.sweep_interval_s)))
 
     app = create_app(manager, store, health, s, notifier_name)
     server = uvicorn.Server(uvicorn.Config(app, host=s.agent_host, port=s.agent_port, log_level="warning"))

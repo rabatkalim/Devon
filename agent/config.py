@@ -94,6 +94,13 @@ class Settings(BaseSettings):
     max_prs_per_hour: int = 5
     max_fix_attempts: int = 2
     min_confidence: float = 0.7
+    # Simulation (agent/simulate.py): try the fix in a sandbox namespace before anyone sees it.
+    # Needs the devon-sim identity and its guard policy (infra/rbac/sim.yaml).
+    simulate: bool = False
+    kubeconfig_sim: Path = ROOT / ".work/devon-sim.kubeconfig"
+    sim_window_s: int = Field(90, ge=20)    # longest a sandbox run waits for both answers
+    sim_healthy_s: int = Field(30, ge=5)    # the fix must stay healthy this long in the sandbox
+    sim_max_age_s: int = Field(600, ge=60)  # sandboxes older than this are orphans and get deleted
     policies_dir: Path = ROOT / "infra/policies"
     bin_dir: Path = ROOT / ".work/bin"
 
