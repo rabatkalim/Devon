@@ -123,6 +123,15 @@ section.group { padding: 28px 0 8px; }
 .btn.danger { background: transparent; color: var(--bad); box-shadow: inset 0 0 0 1px var(--bad); }
 .btn:disabled { opacity: .5; cursor: default; }
 .reason { font: 15px var(--font); letter-spacing: -0.01em; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 10px 16px; min-width: 0; flex: 1 1 220px; max-width: 340px; }
+.note { margin-top: 16px; padding: 12px 16px; border-radius: 14px; font-size: 14px; letter-spacing: -0.01em; }
+.note b { font-weight: 600; } .note.ok { background: var(--ok-soft); } .note.ok b { color: var(--ok); }
+.note.human { background: var(--human-soft); } .note.human b { color: var(--human); }
+.acts { margin-top: 14px; display: grid; gap: 8px; font-size: 14px; }
+.acts > b { font-weight: 600; font-size: 13px; color: var(--ink-3); }
+.act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.act .why { color: var(--ink-2); flex-basis: 100%; padding-left: 2px; }
+.mode { font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--sunk); color: var(--ink-2); white-space: nowrap; }
+.mode.trust { background: var(--ok-soft); color: var(--ok); }
 .msg { font-size: 14px; color: var(--ink-2); margin-top: 10px; white-space: pre-wrap; }
 .msg:empty { display: none; }
 
@@ -187,6 +196,7 @@ footer { color: var(--ink-3); font-size: 12px; text-align: center; padding: 56px
     <span class="nav-sp"></span>
     <span class="sensors" id="sensors"></span>
     <span class="nav-meta hide-s" id="navmeta"></span>
+    <span class="mode" id="mode" title="Set DEVON_MODE in .env"></span>
   </div>
 </nav>
 
@@ -246,6 +256,7 @@ function stepText(s) {
   if (s.kind === "evidence") return "Evidence pack assembled";
   if (s.kind === "diagnosis") return "Model diagnosed the incident";
   if (s.kind === "gate") return "Validation gate ran";
+  if (s.kind === "action") return `Cluster action: ${s.name}`;
   return `${s.kind} · ${s.name}`.replace(/_/g, " ");
 }
 
@@ -297,18 +308,28 @@ function card(i, kind) {
   const doing = LIVE.includes(i.state) && i.last_step ? `<div class="doing">${esc(stepText(i.last_step))}…</div>` : "";
   const ev = !quiet && i.evidence?.length ? `<ul class="evidence">${i.evidence.map(e => `<li>${esc(e)}</li>`).join("")}</ul>` : "";
   const fix = i.fix_title ? `<div class="fix"><span><b>Fix</b>&ensp;${esc(i.fix_title)}</span><span class="sp"></span>
-      ${i.approver ? `<span style="color:var(--ink-2)">Approved by ${esc(i.approver)}</span>` : ""}
+      ${i.approver && !auto ? `<span style="color:var(--ink-2)">Approved by ${esc(i.approver)}</span>` : ""}
       ${pr ? `<a href="${esc(pr)}" target="_blank" rel="noopener">View pull request ›</a>` : ""}</div>` : "";
   const lastNote = (i.transitions.at(-1) || {}).note || "";
   let why = i.state === "ESCALATED" && i.root_cause ? (i.escalate_reason || lastNote) : "";
   if (why.startsWith(i.root_cause)) why = why.slice(i.root_cause.length).replace(/^\s*Needs a human:\s*/, "").trim();
   const esc_reason = why && why !== i.root_cause ? `<div class="msg"><b style="color:var(--bad);font-weight:600">Escalated</b>&ensp;${esc(why.length > 220 ? why.slice(0, 220) + "…" : why)}</div>` : "";
   const actions = awaiting ? `<div class="actions">
-      <button class="btn primary" data-act="approve" data-id="${i.id}">Approve and merge</button>
+      <button class="btn primary" data-act="approve" data-id="${i.id}">${actionOnly ? "Approve and run" : "Approve and merge"}</button>
       <input class="reason" id="reason-${i.id}" placeholder="Reason, if rejecting" aria-label="Reason for rejecting incident ${i.id}">
       <button class="btn danger" data-act="reject" data-id="${i.id}">Reject</button>
       <button class="btn ghost" data-act="explain" data-id="${i.id}" title="Asks the model once">Explain</button></div>` : "";
   const tone = STATE_TONE[i.state] ?? "live";
+  const auto = i.approver === "devon (trust)";
+  const trust = auto ? `<div class="note ok"><b>Applied automatically</b>&ensp;Trust mode: low risk, high confidence, every check passed.</div>`
+    : i.mode === "trust" && i.trust_reason ? `<div class="note human"><b>Trust mode held this for a person</b>&ensp;${esc(i.trust_reason)}</div>` : "";
+  const steps = i.actions?.steps || [];
+  const results = Object.fromEntries((i.actions?.results || []).map(r => [`${r.kind}/${r.name}`, r.outcome]));
+  const acts = steps.length ? `<div class="acts"><b>Cluster actions</b>${steps.map(st => {
+      const out = results[`${st.kind}/${st.name}`];
+      return `<div class="act"><span class="pill ${out ? (out.startsWith("FAILED") ? "bad" : "ok") : ""}">${out ? (out.startsWith("FAILED") ? "Failed" : "Done") : "Planned"}</span>
+        <code>delete ${esc(st.kind)}/${esc(st.name)}</code><span class="why">${esc(st.reason || "")}</span></div>`; }).join("")}</div>` : "";
+  const actionOnly = steps.length && !i.pr_url;
   return `<article class="card ${awaiting ? "need" : ""} ${quiet ? "quiet" : ""}" id="incident-${i.id}">
     <div class="card-top"><span class="wl">${esc(i.workload)}</span><span>${esc(i.namespace)} · #${i.id}</span>
       <span class="pill ${tone}">${esc(STATE_LABEL[i.state] || i.state)}</span><span class="top-sp"></span>
@@ -317,7 +338,7 @@ function card(i, kind) {
     <h3 class="cause ${c.pending ? "pending" : ""}">${esc(c.text)}</h3>
     ${doing}${esc_reason}
     ${quiet && !i.root_cause ? "" : facts(i)}
-    ${ev}${fix}${actions}
+    ${ev}${trust}${fix}${acts}${actions}
     <div class="msg" id="msg-${i.id}">${esc(ui.last[i.id] || "")}</div>
     ${track(i)}
     <details class="bts" data-id="${i.id}" ${ui.open.has(i.id) ? "open" : ""}><summary>Behind the scenes</summary>
@@ -424,7 +445,10 @@ function renderHealth(ok) {
     const age = health.detectors[d]; const on = age != null && age < lim;
     return `<span class="sensor ${on ? "" : "off"}" title="${d}: last ran ${age ?? "never"}s ago"><i></i>${d}</span>`;
   }).join("") + `<span class="sensor ${health.watchdog_age_s != null && health.watchdog_age_s < 300 ? "" : "off"}" title="Alertmanager heartbeat"><i></i>heartbeat</span>`;
-  $("#navmeta").textContent = `${health.llm.smart} · approvals via ${health.notifier}`;
+  $("#navmeta").textContent = `${health.llm.smart} · approvals via ${health.notifier}${health.actions_enabled ? " · cluster actions on" : ""}`;
+  const trustOn = health.mode === "trust";
+  $("#mode").textContent = trustOn ? "Trust" : "NoTrust"; $("#mode").className = `mode ${trustOn ? "trust" : ""}`;
+  $("#mode").title = trustOn ? "Trust mode: Devon applies low-risk, high-confidence fixes on its own" : "NoTrust mode: a person approves every fix";
 }
 
 async function refresh() {

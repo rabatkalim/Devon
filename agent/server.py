@@ -54,7 +54,7 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
             "suspect_commit": d.get("suspect_commit"), "suspect_change": d.get("suspect_change"),
             "confidence": d.get("confidence"), "fix_class": d.get("fix_class"),
             "escalate_reason": d.get("escalate_reason"), "evidence": (d.get("evidence") or [])[:3],
-            "fix_risk": (inc.get("fix") or {}).get("risk"),
+            "fix_risk": (inc.get("fix") or {}).get("risk"), "actions": inc.get("actions"),
             "last_step": next(({"kind": s["kind"], "name": s["name"], "ts": s["ts"]}
                                for s in reversed(store.steps(inc["id"]))), None),
         }
@@ -103,6 +103,8 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
             "watchdog_age_s": round(now - health.last_watchdog) if health.last_watchdog else None,
             "llm": {"base_url": settings.llm_base_url, "fast": settings.model_fast, "smart": settings.model_smart},
             "notifier": notifier_name, "verify_window_s": settings.verify_window_s,
+            "mode": getattr(manager, "mode", None) or getattr(settings, "devon_mode", "notrust"),
+            "actions_enabled": bool(getattr(settings, "actions_enabled", False)),
         }
 
     @app.get("/")

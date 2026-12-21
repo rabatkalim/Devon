@@ -21,7 +21,8 @@ def client(store: Store) -> TestClient:
 def test_list_includes_diagnosis_summary_and_latest_step():
     store = Store(":memory:")
     iid = store.create("demo/api", "demo", "api", "critical", "api OOMKilled")
-    store.update(iid, diagnosis=DIAG, fix={"title": "api: restore limit", "risk": "low"})
+    store.update(iid, diagnosis=DIAG, fix={"title": "api: restore limit", "risk": "low"},
+                 actions={"steps": [{"kind": "Pod", "name": "api-1", "reason": "wedged"}], "results": []})
     store.add_step(iid, "tool", "k8s_logs", "tail")
     store.add_step(iid, "diagnosis", "investigate+fix", "{}")
 
@@ -32,6 +33,12 @@ def test_list_includes_diagnosis_summary_and_latest_step():
     assert inc["confidence"] == 0.92 and inc["fix_class"] == "resources" and inc["fix_risk"] == "low"
     assert inc["evidence"] == DIAG["evidence"][:3]
     assert inc["last_step"]["kind"] == "diagnosis"
+    assert inc["mode"] == "notrust" and inc["actions"]["steps"][0]["name"] == "api-1"
+
+
+def test_health_reports_mode():
+    h = client(Store(":memory:")).get("/api/health").json()
+    assert h["mode"] == "notrust" and h["actions_enabled"] is False
 
 
 def test_list_handles_incident_without_diagnosis():
