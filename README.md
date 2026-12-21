@@ -103,7 +103,7 @@ A typical incident is **one call of about 4–5K tokens**; the scoreboard API re
 ### Safety
 
 - The agent uses two Kubernetes identities (`infra/rbac/agent.yaml`). `devon-agent` is read-only (no Secrets) and is the only one the LLM's tools use. `devon-gate` can write in the `demo` namespace, but is only ever used with `--dry-run=server`.
-- The only way the agent changes the cluster is a PR that a human merges. Postmortems are committed directly, but only under `runbooks/`, which ArgoCD doesn't sync.
+- The only way the agent changes the cluster is a PR in the gitops repo. By default (`DEVON_MODE=notrust`) a human approves every PR. In Trust mode (`DEVON_MODE=trust`) Devon still opens the PR, then merges it itself only if the gate passed, the blast radius is known and deletes nothing, risk is low, confidence is at least `TRUST_MIN_CONFIDENCE`, no human rejected an earlier fix for the incident, and fewer than `TRUST_MAX_AUTO_PER_HOUR` fixes were applied automatically in the last hour (`agent/trust.py`). Anything else goes to a human with the reason, and the PR and postmortem say when no human approved. Postmortems are committed directly, but only under `runbooks/`, which ArgoCD doesn't sync.
 - Every proposed change is diffed field by field against an allowlist (`agent/gate/allowlist.py`); anything else never reaches a human.
 - Logs and events are passed to the model as data, and the model's tools cannot write.
 

@@ -22,6 +22,7 @@ from agent.notify.base import Notifier
 from agent.signals import SEVERITY_ORDER, Signal
 from agent.store import TERMINAL, Store
 from agent.tools.registry import ToolRegistry
+from agent.trust import AUTO_APPROVER, approval_reason
 from agent.verify import Verifier
 
 log = logging.getLogger("devon.manager")
@@ -44,6 +45,7 @@ class IncidentManager:
         self.s, self.store, self.llm, self.tools, self.repo = s, store, llm, tools, repo
         self.githost, self.gate, self.notifier, self.kube, self.verifier = githost, gate, notifier, kube, verifier
         self.web_url = web_url
+        self.mode = s.devon_mode  # live mode; each incident keeps the mode it was opened in
         self.tasks: dict[int, asyncio.Task] = {}
         self.decisions: dict[int, asyncio.Future] = {}
         self._seen: dict[tuple, float] = {}
@@ -65,7 +67,7 @@ class IncidentManager:
                 if self._open_parent(last):
                     self._attach(last["id"], sig)  # still a downstream symptom of an open incident
                     return
-                iid = self.store.create(sig.key, sig.namespace, sig.workload, sig.severity, sig.summary)
+                iid = self.store.create(sig.key, sig.namespace, sig.workload, sig.severity, sig.summary, mode=self.mode)
                 self._attach(iid, sig)
                 inc = self.store.get(iid)
                 log.info("incident #%d opened: %s", iid, sig.summary)
@@ -215,6 +217,16 @@ class IncidentManager:
             await self.repo.commit_branch(branch, fix["new_files"], f"{fix['title']}\n\nIncident #{iid}: {diagnosis.get('root_cause', '')}")
             number, url = await self.githost.open_pr(branch, fix["title"], self._pr_body(iid, diagnosis, fix, gate))
             self.store.update(iid, pr_number=number, pr_url=url)
+            inc = self.store.get(iid)
+            if inc["mode"] == "trust":
+                auto = self.store.auto_applied_since(time.time() - 3600, AUTO_APPROVER)
+                why = approval_reason(self.s, self.mode, inc, diagnosis, fix, gate, auto)
+                self.store.update(iid, trust_reason=why)
+                if why is None:
+                    # No await before APPLYING is recorded, so parallel incidents can't exceed the hourly limit.
+                    self.store.update(iid, approver=AUTO_APPROVER)
+                    await self._apply_and_verify(iid, number, fix, "applied automatically in Trust mode; ")
+                    return
             inc = await self._to(iid, "AWAITING_APPROVAL", f"PR #{number} opened", notify=False)
             fut = asyncio.get_running_loop().create_future()
             self.decisions[iid] = fut
@@ -313,6 +325,10 @@ class IncidentManager:
         return None, gate_res
 
     def _pr_body(self, iid: int, d: dict, fix: dict, gate: dict) -> str:
+        # Written before the Trust decision, so in Trust mode it must hold for both outcomes.
+        how = ("Trust mode: applied automatically if it qualifies (Devon comments here when it does); "
+               "otherwise approve or reject in Telegram." if self.store.get(iid)["mode"] == "trust"
+               else "Approve or reject in Telegram.")
         ev = "\n".join(f"- {e}" for e in d.get("evidence", [])[:6])
         checks = "\n".join(f"- {'✅' if c['ok'] else '❌'} **{c['name']}**: {c['detail'].splitlines()[0] if c['detail'] else ''}"
                            for c in gate.get("checks", []))
@@ -322,10 +338,15 @@ class IncidentManager:
                 f"**Suspect change:** `{d.get('suspect_commit') or 'n/a'}` {d.get('suspect_change') or ''}\n\n"
                 f"**Evidence:**\n{ev}\n\n**Fix:** {fix.get('summary', '')} (risk: {fix.get('risk', '?')})\n\n"
                 f"**Validation gate:**\n{checks}\n\n**Blast radius:**\n{blast}\n\n"
-                f"Confidence: {d.get('confidence')}{link}\n\n---\nOpened by the devon agent. Approve or reject in Telegram.")
+                f"Confidence: {d.get('confidence')}{link}\n\n---\nOpened by the devon agent. {how}")
 
-    async def _apply_and_verify(self, iid: int, number: int, fix: dict) -> None:
-        await self._to(iid, "APPLYING", f"merging PR #{number}")
+    async def _apply_and_verify(self, iid: int, number: int, fix: dict, note: str = "") -> None:
+        inc = await self._to(iid, "APPLYING", f"{note}merging PR #{number}")
+        if inc["approver"] == AUTO_APPROVER:
+            try:  # the PR is the audit trail; say no human approved it
+                await self.githost.comment(number, "Applied automatically by Devon in Trust mode, without human approval.")
+            except Exception as e:
+                log.warning("#%d: could not comment on PR #%d: %s", iid, number, e)
         sha = await self.githost.merge_pr(number, f"{fix['title']} (#{number})")
         self.store.update(iid, merge_sha=sha)
         ok, detail = await self.verifier.wait_synced(sha, self.s.sync_timeout_s)
@@ -357,6 +378,12 @@ class IncidentManager:
         first = "; ".join(dict.fromkeys(s["summary"] for s in sigs[:3])) or inc["title"]
         evidence = "\n".join(f"- {e}" for e in d.get("evidence") or []) or "- n/a"
         took = int((inc["resolved"] or time.time()) - inc["created"])
+        if inc.get("approver") == AUTO_APPROVER:
+            approval = "applied automatically in Trust mode, without human approval"
+        else:
+            approval = f"approved by {inc.get('approver') or 'n/a'}"
+            if inc.get("mode") == "trust" and inc.get("trust_reason"):
+                approval += f" (Trust mode, not applied automatically: {inc['trust_reason']})"
         return (f"# Postmortem: incident #{iid} ({inc['workload']})\n\n"
                 f"## Summary\n{inc['workload']} in `{inc['namespace']}` was unhealthy for {took}s. "
                 f"{d.get('root_cause', '')}\n\n"
@@ -364,7 +391,7 @@ class IncidentManager:
                 f"## Root cause\n{d.get('root_cause', 'n/a')}\n\n"
                 f"Caused by commit `{d.get('suspect_commit') or 'n/a'}`: {d.get('suspect_change') or 'n/a'}\n\n"
                 f"Evidence:\n{evidence}\n\n"
-                f"## Fix\n{fix.get('title', 'n/a')} ({inc.get('pr_url') or 'no PR'}), approved by {inc.get('approver') or 'n/a'}, "
+                f"## Fix\n{fix.get('title', 'n/a')} ({inc.get('pr_url') or 'no PR'}), {approval}, "
                 f"merged as `{(inc.get('merge_sha') or '')[:8]}`. {fix.get('summary', '')}\n\n"
                 f"## Detection\nDetectors: {detectors}. First signals: {first}\n\n"
                 f"## Prevention\n- Review changes of class `{d.get('fix_class', 'n/a')}` carefully; this one passed review and broke {inc['workload']}.\n"

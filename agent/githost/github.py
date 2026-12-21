@@ -12,6 +12,7 @@ class GitHost(Protocol):
     async def open_pr(self, branch: str, title: str, body: str) -> tuple[int, str]: ...
     async def merge_pr(self, number: int, title: str) -> str: ...
     async def close_pr(self, number: int, comment: str = "") -> None: ...
+    async def comment(self, number: int, body: str) -> None: ...
 
 
 class GitHubHost:
@@ -35,7 +36,10 @@ class GitHubHost:
         res = await self._req("PUT", f"/pulls/{number}/merge", json={"merge_method": "squash", "commit_title": title})
         return res["sha"]
 
+    async def comment(self, number: int, body: str) -> None:
+        await self._req("POST", f"/issues/{number}/comments", json={"body": body})
+
     async def close_pr(self, number: int, comment: str = "") -> None:
         if comment:
-            await self._req("POST", f"/issues/{number}/comments", json={"body": comment})
+            await self.comment(number, comment)
         await self._req("PATCH", f"/pulls/{number}", json={"state": "closed"})
