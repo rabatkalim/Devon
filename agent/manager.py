@@ -330,7 +330,9 @@ class IncidentManager:
             fix = dict(fix)
             new_files = {}
             for f in fix.get("files") or []:
-                p, c = f.get("path", ""), f.get("content", "")
+                if not isinstance(f, dict):
+                    continue
+                p, c = str(f.get("path") or ""), str(f.get("content") or "")
                 if not c.endswith("\n"):
                     c += "\n"
                 if p in old_files and old_files[p] == c:
