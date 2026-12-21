@@ -31,6 +31,21 @@ class Settings(BaseSettings):
     kubeconfig_actor: Path = ROOT / ".work/devon-actor.kubeconfig"
     # NoDecode: read "a,b" as a comma list instead of requiring JSON.
     watch_namespaces: Annotated[list[str], NoDecode] = ["demo"]
+    # One Devon per namespace: its identities have a Role in the watched namespace only, so cluster-level
+    # objects (nodes, PVs, storage classes) are not watched or offered to the model, and alerts about
+    # them are left to someone else.
+    namespace_scoped: bool = False
+    # Name shown in every message, PR and page, e.g. "devon/shop". Empty = "devon/<first watched namespace>".
+    devon_name: str = ""
+    # Synthetic HTTP checks, "namespace/service:port/path=workload", comma separated. Only those in a
+    # watched namespace run.
+    probes: Annotated[list[str], NoDecode] = ["demo/frontend:80/=frontend", "demo/api:80/healthz=api",
+                                               "demo/api:80/deps=api"]
+    # Inside the cluster, identities without a kubeconfig file get one generated from these mounted
+    # service-account tokens (the read identity uses the pod's own token).
+    token_dir_read: Path = Path("/var/run/secrets/kubernetes.io/serviceaccount")
+    token_dir_gate: Path = Path("/var/run/secrets/devon/gate")
+    token_dir_actor: Path = Path("/var/run/secrets/devon/actor")
     prometheus_url: str = "http://localhost:9090"
     alertmanager_url: str = "http://localhost:9093"
     argocd_namespace: str = "argocd"
@@ -62,6 +77,15 @@ class Settings(BaseSettings):
     # Behaviour.
     agent_host: str = "0.0.0.0"
     agent_port: int = 8088
+    # Address people use to open the scoreboard, for links in messages and PRs. Empty = http://<hostname>:<port>.
+    public_url: str = ""
+    # Shared secrets for the HTTP API. Empty = open (fine on a laptop; the agent warns at startup).
+    # API_TOKEN: approve / reject / explain / clear on the scoreboard (the page asks for it once).
+    # WEBHOOK_TOKEN: Alertmanager's bearer token for POST /alerts (run.sh puts it in Alertmanager's config).
+    api_token: str = ""
+    webhook_token: str = ""
+    # Other Devons' scoreboard URLs for the fleet view (/fleet), comma separated. This Devon is always shown.
+    fleet_peers: Annotated[list[str], NoDecode] = []
     db_path: Path = ROOT / ".work/devon.db"
     debounce_s: int = 30
     verify_window_s: int = 180
@@ -75,10 +99,17 @@ class Settings(BaseSettings):
     max_prs_per_hour: int = 5
     max_fix_attempts: int = 2
     min_confidence: float = 0.7
+    # Simulation (agent/simulate.py): try the fix in a sandbox namespace before anyone sees it.
+    # Needs the devon-sim identity and its guard policy (infra/rbac/sim.yaml).
+    simulate: bool = False
+    kubeconfig_sim: Path = ROOT / ".work/devon-sim.kubeconfig"
+    sim_window_s: int = Field(90, ge=20)    # longest a sandbox run waits for both answers
+    sim_healthy_s: int = Field(30, ge=5)    # the fix must stay healthy this long in the sandbox
+    sim_max_age_s: int = Field(600, ge=60)  # sandboxes older than this are orphans and get deleted
     policies_dir: Path = ROOT / "infra/policies"
     bin_dir: Path = ROOT / ".work/bin"
 
-    @field_validator("watch_namespaces", "telegram_approvers", mode="before")
+    @field_validator("watch_namespaces", "telegram_approvers", "probes", "fleet_peers", mode="before")
     @classmethod
     def _split_csv(cls, v):
         if isinstance(v, str):
@@ -86,6 +117,17 @@ class Settings(BaseSettings):
         if isinstance(v, int):
             return [str(v)]
         return v
+
+    @field_validator("watch_namespaces")
+    @classmethod
+    def _need_namespace(cls, v):
+        if not v:
+            raise ValueError("WATCH_NAMESPACES must name at least one namespace")
+        return v
+
+    @property
+    def name(self) -> str:
+        return self.devon_name or f"devon/{self.watch_namespaces[0]}"
 
     @property
     def gitops_url(self) -> str:

@@ -3,6 +3,7 @@ any change outside the allowed fix classes. The LLM proposes; this decides."""
 
 from __future__ import annotations
 
+import posixpath
 import re
 
 import yaml
@@ -95,11 +96,49 @@ def removed_probes(old: dict, new: dict) -> list[str]:
     return out
 
 
+SAFE_PATH = re.compile(r"^[A-Za-z0-9_.\-/]+$")
+LOCAL_FILE = re.compile(r"^[A-Za-z0-9_.\-]+\.ya?ml$")  # a file next to the kustomization, nothing else
+
+
+def path_problem(path: str) -> str | None:
+    """A fix path must be a plain relative path inside the repo: no '..', no absolute path, no tricks.
+    The model writes these, so they are checked before anything touches the disk."""
+    if not isinstance(path, str) or not path or not SAFE_PATH.match(path):
+        return f"{path!r}: invalid path"
+    if path.startswith("/") or posixpath.normpath(path) != path or ".." in path.split("/"):
+        return f"{path}: path must be relative and normalised (no '..')"
+    return None
+
+
+def kustomization_problems(path: str, old: str | None, new: str, new_files: dict[str, str]) -> list[str]:
+    """A kustomization in network/ may only list local NetworkPolicy files: ones it listed before, or
+    ones this fix creates next to it. No remote URLs, other directories or generators."""
+    try:
+        new_doc = yaml.safe_load(new) or {}
+        old_doc = (yaml.safe_load(old) or {}) if old else {}
+    except yaml.YAMLError as e:
+        return [f"{path}: invalid YAML: {e}"]
+    before = set(old_doc.get("resources") or [])
+    here = posixpath.dirname(path)
+    out = []
+    for entry in new_doc.get("resources") or []:
+        if entry in before:
+            continue
+        if not isinstance(entry, str) or not LOCAL_FILE.match(entry):
+            out.append(f"{path}: resource {entry!r} is not allowed; only local .yaml files in {here}/ may be added")
+        elif f"{here}/{entry}" not in new_files:
+            out.append(f"{path}: resource {entry!r} must be a file created by this fix")
+    return out
+
+
 def check_fix(old_files: dict[str, str | None], new_files: dict[str, str], apps_path: str = "apps") -> list[str]:
     """Return a list of violations (empty = allowed)."""
     problems: list[str] = []
     for path, new in new_files.items():
         old = old_files.get(path)
+        if bad := path_problem(path):
+            problems.append(bad)
+            continue
         if not path.startswith(apps_path + "/"):
             problems.append(f"{path}: only files under {apps_path}/ may change")
             continue
@@ -119,6 +158,10 @@ def check_fix(old_files: dict[str, str | None], new_files: dict[str, str], apps_
         if path.endswith("kustomization.yaml") and not path.startswith(f"{apps_path}/network/"):
             problems.append(f"{path}: kustomization changes are only allowed in {apps_path}/network/")
             continue
+        if path.endswith("kustomization.yaml"):
+            if more := kustomization_problems(path, old, new, new_files):
+                problems += more
+                continue
         for key, doc in new_docs.items():
             kind = key[0]
             if key not in old_docs:
@@ -144,3 +187,23 @@ def check_fix(old_files: dict[str, str | None], new_files: dict[str, str], apps_
             if key not in new_docs and key[0] not in DELETABLE_KINDS:
                 problems.append(f"{path}: deleting {key[0]}/{key[1]} is not allowed")
     return problems
+
+
+def rendered_problems(old_render: str, new_render: str) -> list[str]:
+    """Second line of defence, on what kustomize actually produces: a fix may create or delete only
+    NetworkPolicies (and a ConfigMap whose generated name changed with its content)."""
+    def index(text):
+        return {(d.get("kind"), (d.get("metadata") or {}).get("name")) for d in yaml.safe_load_all(text) if isinstance(d, dict)}
+    old, new = index(old_render), index(new_render)
+    out = []
+    for kind, name in sorted(new - old, key=str):
+        if kind not in CREATABLE_KINDS and kind != "ConfigMap":
+            out.append(f"the fix would create {kind}/{name}; only NetworkPolicies may be added")
+    for kind, name in sorted(old - new, key=str):
+        if kind not in DELETABLE_KINDS and kind != "ConfigMap":
+            out.append(f"the fix would delete {kind}/{name}")
+    created_cm = [k for k in new - old if k[0] == "ConfigMap"]
+    removed_cm = [k for k in old - new if k[0] == "ConfigMap"]
+    if len(created_cm) > len(removed_cm):
+        out.append("the fix would create a new ConfigMap that replaces none")
+    return out

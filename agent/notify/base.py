@@ -32,12 +32,17 @@ class Notifier(Protocol):
     async def announce(self, text: str) -> None: ...
 
 
-def approval_card(inc: dict, web_url: str = "") -> str:
+def tag(name: str) -> str:
+    """Which Devon is talking, e.g. "[devon/shop] ". Several Devons can share one chat."""
+    return f"[{name}] " if name else ""
+
+
+def approval_card(inc: dict, web_url: str = "", name: str = "") -> str:
     """HTML (Telegram subset) approval message."""
     d, fix, gate = inc.get("diagnosis") or {}, inc.get("fix") or {}, inc.get("gate") or {}
     e = html.escape
     lines = [
-        f"🙋 <b>Incident #{inc['id']}: {e(inc['workload'])}</b> needs approval",
+        f"🙋 {e(tag(name))}<b>Incident #{inc['id']}: {e(inc['workload'])}</b> needs approval",
         "",
         f"<b>Root cause:</b> {e(d.get('root_cause', '?'))}",
     ]
@@ -52,6 +57,9 @@ def approval_card(inc: dict, web_url: str = "") -> str:
     checks = " ".join(f"{'✅' if c['ok'] else '❌'}{e(c['name'])}" for c in gate.get("checks", []))
     if checks:
         lines.append(f"<b>Checks:</b> {checks}")
+    sim = next((c for c in gate.get("checks", []) if c.get("name") == "simulation"), None)
+    if sim and sim.get("reason") != "disabled":
+        lines.append(f"<b>Sandbox:</b> {e(sim.get('detail') or '')}")
     if gate.get("blast_radius"):
         lines.append(f"<b>Blast radius:</b> {e('; '.join(gate['blast_radius']))}")
     lines.append(f"<b>Confidence:</b> {d.get('confidence', '?')}")
@@ -65,6 +73,9 @@ def approval_card(inc: dict, web_url: str = "") -> str:
 class ConsoleNotifier:
     """Logs updates; approvals happen on the scoreboard's web page (POST /api/incidents/{id}/approve)."""
 
+    def __init__(self, name: str = ""):
+        self.name = name
+
     async def start(self, handler: ApprovalHandler) -> None:
         log.info("console notifier active: approve incidents from the scoreboard page")
 
@@ -72,10 +83,11 @@ class ConsoleNotifier:
         pass
 
     async def update(self, inc: dict, text: str) -> None:
-        log.info("[#%s %s] %s", inc["id"], inc["workload"], text)
+        log.info("%s[#%s %s] %s", tag(self.name), inc["id"], inc["workload"], text)
 
     async def announce(self, text: str) -> None:
         log.info("%s", text)
 
     async def request_approval(self, inc: dict) -> None:
-        log.info("[#%s] awaiting approval: %s (%s)", inc["id"], (inc.get("fix") or {}).get("title"), inc.get("pr_url"))
+        log.info("%s[#%s] awaiting approval: %s (%s)", tag(self.name), inc["id"], (inc.get("fix") or {}).get("title"),
+                 inc.get("pr_url"))

@@ -6,6 +6,8 @@
 4. dry-run        server-side apply --dry-run=server with the gate identity
 5. policy         kyverno CLI (if installed) else built-in checks
 6. blast radius   which objects change and which pods will restart
+7. simulation     the current manifests reproduce the problem in a sandbox, and the fix makes it go away
+                  (agent/simulate.py); shown as skipped when SIMULATE=false
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from pathlib import Path
 
 import yaml
 
-from agent.gate.allowlist import check_fix, parse_quantity
+from agent.gate.allowlist import check_fix, parse_quantity, rendered_problems
 from agent.kube import kubectl
 
 
@@ -30,8 +32,8 @@ class GateResult:
     blast_radius: list[str] = field(default_factory=list)
     diff: str = ""
 
-    def add(self, name: str, ok: bool, detail: str = "") -> None:
-        self.checks.append({"name": name, "ok": ok, "detail": detail[:1500]})
+    def add(self, name: str, ok: bool, detail: str = "", **extra) -> None:
+        self.checks.append({"name": name, "ok": ok, "detail": detail[:1500], **extra})
         self.passed = self.passed and ok
 
     def to_dict(self) -> dict:
@@ -80,11 +82,15 @@ def builtin_policy(rendered: str) -> list[str]:
 
 
 class Gate:
-    def __init__(self, gate_kubeconfig: Path, namespace: str, policies_dir: Path, bin_dir: Path, apps_path: str = "apps"):
+    def __init__(self, gate_kubeconfig: Path, namespace: str, policies_dir: Path, bin_dir: Path, apps_path: str = "apps",
+                 simulator=None):
         self.kubeconfig, self.ns, self.policies, self.bin = gate_kubeconfig, namespace, policies_dir, bin_dir
         self.apps_path = apps_path
+        self.simulator = simulator  # agent.simulate.Simulator, or None when SIMULATE=false
 
-    async def run(self, repo_dir: Path, old_files: dict[str, str | None], new_files: dict[str, str]) -> GateResult:
+    async def run(self, repo_dir: Path, old_files: dict[str, str | None], new_files: dict[str, str],
+                  incident: dict | None = None) -> GateResult:
+        """`incident`: {id, attempt, workload, symptoms, fix_class} for the simulation (check 7)."""
         r = GateResult(diff=unified_diff(old_files, new_files))
         if not new_files:
             r.add("allowlist", False, "fix changes no files")
@@ -98,13 +104,20 @@ class Gate:
             work = Path(tmp) / "repo"
             shutil.copytree(repo_dir, work, ignore=shutil.ignore_patterns(".git"))
             for rel, content in new_files.items():
-                (work / rel).parent.mkdir(parents=True, exist_ok=True)
-                (work / rel).write_text(content)
+                target = (work / rel).resolve()
+                if not target.is_relative_to(work.resolve()):  # check_fix already refuses this; never write outside
+                    r.add("allowlist", False, f"{rel}: path escapes the repository")
+                    return r
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content)
 
             rc_old, old_render = await _run("kubectl", "kustomize", str(repo_dir / self.apps_path))
             rc, new_render = await _run("kubectl", "kustomize", str(work / self.apps_path))
             r.add("render", rc == 0, "kustomize build ok" if rc == 0 else new_render)
             if rc != 0:
+                return r
+            if rc_old == 0 and (extra := rendered_problems(old_render, new_render)):
+                r.add("allowlist", False, "\n".join(extra))
                 return r
 
             kc = self.bin / "kubeconform"
@@ -132,7 +145,23 @@ class Gate:
 
             if rc_old == 0:
                 r.blast_radius = blast_radius(old_render, new_render)
+            await self._simulate(r, rc_old == 0 and old_render, new_render, incident)
         return r
+
+    async def _simulate(self, r: GateResult, old_render: str | bool, new_render: str, incident: dict | None) -> None:
+        from agent.simulate import skipped
+        if self.simulator is None:
+            res = skipped("disabled", "skipped: simulation is off (SIMULATE=false)")
+        elif not r.passed:
+            res = skipped("not run", "skipped: an earlier check failed, so the fix was not simulated")
+        elif not incident or not old_render:
+            res = skipped("not simulated", "not simulated: the current manifests could not be rendered")
+        else:
+            res = await self.simulator.run(incident["id"], incident.get("attempt", 1), old_render, new_render,
+                                           incident["workload"], set(incident.get("symptoms") or ()),
+                                           incident.get("fix_class") or "")
+        c = res.check()
+        r.add(c.pop("name"), c.pop("ok"), c.pop("detail"), **c)
 
 
 def blast_radius(old_render: str, new_render: str) -> list[str]:

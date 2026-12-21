@@ -11,7 +11,7 @@ from telegram import ForceReply, InlineKeyboardButton, InlineKeyboardMarkup, Upd
 from telegram.constants import ParseMode
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
-from agent.notify.base import STATE_ICONS, ApprovalHandler, approval_card
+from agent.notify.base import STATE_ICONS, ApprovalHandler, approval_card, tag
 
 log = logging.getLogger("devon.telegram")
 REJECT_PROMPT = "Reply to this message with the reason for rejecting incident #"
@@ -19,9 +19,12 @@ MAX_MSG = 3800
 
 
 class TelegramNotifier:
-    def __init__(self, token: str, chat_id: str, approvers: list[str], web_url: str = ""):
+    def __init__(self, token: str, chat_id: str, approvers: list[str], web_url: str = "", name: str = ""):
         # Accept numeric user IDs and @usernames. IDs are safer: usernames can be changed or given up.
-        self.chat_id, self.web_url = chat_id, web_url
+        self.chat_id, self.web_url, self.name = chat_id, web_url, name
+        # A bot token is "<bot id>:<secret>", so the bot's own user id is known without a network call.
+        head = token.split(":", 1)[0]
+        self.bot_id = int(head) if head.isdigit() else None
         self.approvers = {str(a).strip().lstrip("@").lower() for a in approvers if str(a).strip()}
         self.app = Application.builder().token(token).build()
         self.handler: ApprovalHandler | None = None
@@ -51,7 +54,7 @@ class TelegramNotifier:
 
     async def update(self, inc: dict, text: str) -> None:
         icon = STATE_ICONS.get(inc.get("state", ""), "•")
-        await self._send(f"{icon} <b>#{inc['id']} {html.escape(inc['workload'])}</b>: {html.escape(text)}")
+        await self._send(f"{icon} {html.escape(tag(self.name))}<b>#{inc['id']} {html.escape(inc['workload'])}</b>: {html.escape(text)}")
 
     async def announce(self, text: str) -> None:
         await self._send(html.escape(text))
@@ -63,7 +66,7 @@ class TelegramNotifier:
             InlineKeyboardButton("❌ Reject", callback_data=f"reject:{iid}"),
             InlineKeyboardButton("💬 Explain", callback_data=f"explain:{iid}"),
         ]])
-        card = approval_card(inc, f"{self.web_url}/#incident-{iid}" if self.web_url else "")
+        card = approval_card(inc, f"{self.web_url}/#incident-{iid}" if self.web_url else "", self.name)
         diff = (inc.get("gate") or {}).get("diff", "")
         if diff and len(card) + len(diff) < MAX_MSG:
             card += f"\n\n<pre>{html.escape(diff)}</pre>"
@@ -94,11 +97,11 @@ class TelegramNotifier:
         if action == "approve":
             msg = await self.handler.approve(iid, who)
             await q.edit_message_reply_markup(None)
-            await self._send(f"#{iid}: {html.escape(msg)}")
+            await self._send(f"{html.escape(tag(self.name))}#{iid}: {html.escape(msg)}")
         elif action == "reject":
             await self.app.bot.send_message(self.chat_id, f"{REJECT_PROMPT}{iid}", reply_markup=ForceReply(selective=True))
         elif action == "explain":
-            await self._send(f"💬 <b>#{iid}</b>\n{html.escape(await self.handler.explain(iid))}")
+            await self._send(f"💬 {html.escape(tag(self.name))}<b>#{iid}</b>\n{html.escape(await self.handler.explain(iid))}")
 
     async def _on_mode(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         """/trust, /notrust (approvers only) and /mode (anyone in the chat)."""
@@ -120,12 +123,17 @@ class TelegramNotifier:
 
     async def _on_reply(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         msg = update.effective_message
-        parent = msg.reply_to_message.text if msg.reply_to_message else ""
+        reply_to = msg.reply_to_message
+        parent = reply_to.text if reply_to else ""
         if not parent or not parent.startswith(REJECT_PROMPT):
+            return
+        # Several Devons (one bot each) can share a chat, and incident numbers repeat between them:
+        # only a reply to this bot's own prompt is about this Devon's incident.
+        if not reply_to.from_user or reply_to.from_user.id != self.bot_id:
             return
         if not self._authorized(update.effective_user):
             return
         iid = int(parent.removeprefix(REJECT_PROMPT).strip() or -1)
         who = update.effective_user.username or str(update.effective_user.id)
         res = await self.handler.reject(iid, who, msg.text)
-        await self._send(f"#{iid}: {html.escape(res)}")
+        await self._send(f"{html.escape(tag(self.name))}#{iid}: {html.escape(res)}")

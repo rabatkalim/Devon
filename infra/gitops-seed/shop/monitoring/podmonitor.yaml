@@ -1,0 +1,14 @@
+# Scrapes shop's apps. The alert rules in apps/monitoring group by namespace, so they fire for shop
+# too, and Alertmanager routes namespace="shop" to devon-shop (infra/prometheus-values.yaml).
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: shop-apps
+spec:
+  selector:
+    matchExpressions:
+      - { key: app, operator: In, values: [cart, storefront] }
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

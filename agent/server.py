@@ -2,19 +2,27 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+import httpx
+
+import hmac
+
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from agent.detect import alert_signals
+from agent.kube import token_hours_left
 from agent.store import TERMINAL
 
 log = logging.getLogger("devon.server")
 SCOREBOARD = Path(__file__).resolve().parent.parent / "scoreboard" / "index.html"
+FLEET = SCOREBOARD.with_name("fleet.html")
+OPEN_LIMIT = 10  # open incidents listed per Devon in the fleet view
 
 
 class ModeChange(BaseModel):
@@ -27,18 +35,39 @@ class Decision(BaseModel):
     reason: str = ""
 
 
+def presented_token(req: Request) -> str:
+    auth = req.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return req.headers.get("x-devon-token", "").strip()
+
+
+def token_guard(expected: str):
+    """FastAPI dependency: 401 unless the request carries `expected` (no check when it is empty)."""
+    def check(req: Request) -> None:
+        if expected and not hmac.compare_digest(presented_token(req).encode(), expected.encode()):
+            raise HTTPException(401, "missing or wrong token", headers={"WWW-Authenticate": "Bearer"})
+    return check
+
+
 def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
     app = FastAPI(title="devon agent")
+    # Changing things (approving a fix, clearing incidents) needs API_TOKEN; reading the board doesn't.
+    write = [Depends(token_guard(getattr(settings, "api_token", "") or ""))]
+    webhook = [Depends(token_guard(getattr(settings, "webhook_token", "") or ""))]
 
-    @app.post("/alerts")
+    @app.post("/alerts", dependencies=webhook)
     async def alerts(req: Request):
         payload = await req.json()
         sigs, watchdog = alert_signals(payload)
         if watchdog:
             health.last_watchdog = time.time()
         health.beat("alerts")
-        # Only alerts about watched namespaces (or nodes) open incidents.
-        sigs = [x for x in sigs if x.namespace in settings.watch_namespaces or x.workload.startswith("node/")]
+        # Only alerts about watched namespaces open incidents. Node alerts too, unless this Devon is
+        # namespace-scoped: it can't see nodes, so another Devon (or a person) owns those.
+        scoped = bool(getattr(settings, "namespace_scoped", False))
+        sigs = [x for x in sigs if x.namespace in settings.watch_namespaces
+                or (x.workload.startswith("node/") and not scoped)]
         for x in sigs:
             await manager.on_signal(x)
         return {"accepted": len(sigs)}
@@ -82,17 +111,17 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
         }
 
     # Declared before /api/incidents/{iid}/... so "clear" and "restore" are not read as ids.
-    @app.post("/api/incidents/clear")
+    @app.post("/api/incidents/clear", dependencies=write)
     async def clear_all():
         n = store.clear_finished()
         return {"cleared": n, "message": f"cleared {n} finished incident{'s' if n != 1 else ''}"}
 
-    @app.post("/api/incidents/restore")
+    @app.post("/api/incidents/restore", dependencies=write)
     async def restore_all():
         n = store.restore_cleared()
         return {"restored": n, "message": f"restored {n} incident{'s' if n != 1 else ''}"}
 
-    @app.post("/api/incidents/{iid}/clear")
+    @app.post("/api/incidents/{iid}/clear", dependencies=write)
     async def clear_one(iid: int):
         if not store.get(iid):
             raise HTTPException(404, "no such incident")
@@ -108,15 +137,15 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
         return {**summary(inc), "diagnosis": inc.get("diagnosis"), "fix": inc.get("fix"), "gate": inc.get("gate"),
                 "triage": inc.get("triage"), "signals": store.signals(iid)[-40:], "steps": store.steps(iid)}
 
-    @app.post("/api/incidents/{iid}/approve")
+    @app.post("/api/incidents/{iid}/approve", dependencies=write)
     async def approve(iid: int, d: Decision):
         return {"message": await manager.approve(iid, d.who or "web")}
 
-    @app.post("/api/incidents/{iid}/reject")
+    @app.post("/api/incidents/{iid}/reject", dependencies=write)
     async def reject(iid: int, d: Decision):
         return {"message": await manager.reject(iid, d.who or "web", d.reason)}
 
-    @app.post("/api/incidents/{iid}/explain")
+    @app.post("/api/incidents/{iid}/explain", dependencies=write)
     async def explain(iid: int):
         return {"message": await manager.explain(iid)}
 
@@ -124,7 +153,7 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
     async def get_mode():
         return {"mode": manager.mode}
 
-    @app.post("/api/mode")
+    @app.post("/api/mode", dependencies=write)
     async def set_mode(m: ModeChange):
         if m.mode not in ("trust", "notrust"):
             raise HTTPException(400, "mode must be trust or notrust")
@@ -139,9 +168,46 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
             "watchdog_age_s": round(now - health.last_watchdog) if health.last_watchdog else None,
             "llm": {"base_url": settings.llm_base_url, "fast": settings.model_fast, "smart": settings.model_smart},
             "notifier": notifier_name, "verify_window_s": settings.verify_window_s,
+            "name": getattr(settings, "name", None) or f"devon/{settings.watch_namespaces[0]}",
+            "namespaces": list(settings.watch_namespaces),
+            "namespace_scoped": bool(getattr(settings, "namespace_scoped", False)),
             "mode": getattr(manager, "mode", None) or getattr(settings, "devon_mode", "notrust"),
             "actions_enabled": bool(getattr(settings, "actions_enabled", False)),
+            "token_hours_left": {name: (round(h, 1) if (h := token_hours_left(path)) is not None else None)
+                                 for name, path in (("devon-agent", getattr(settings, "kubeconfig_read", None)),
+                                                    ("devon-gate", getattr(settings, "kubeconfig_gate", None))) if path},
+            "auth": {"api": bool(getattr(settings, "api_token", "")), "webhook": bool(getattr(settings, "webhook_token", ""))},
         }
+
+    def fleet_entry(url: str, health: dict, data: dict) -> dict:
+        items = data.get("incidents") or []
+        return {"url": url, "ok": True, "name": health.get("name"), "namespaces": health.get("namespaces") or [],
+                "mode": health.get("mode"), "stats": data.get("stats") or {},
+                "open": [{k: i.get(k) for k in ("id", "workload", "state", "severity", "title", "created", "root_cause")}
+                         for i in items if i.get("state") not in TERMINAL][:OPEN_LIMIT]}
+
+    async def peer(c: httpx.AsyncClient, url: str) -> dict:
+        try:
+            h, d = await asyncio.gather(c.get(f"{url}/api/health"), c.get(f"{url}/api/incidents", params={"limit": 50}))
+            h.raise_for_status()
+            d.raise_for_status()
+            return fleet_entry(url, h.json(), d.json())
+        except Exception as e:  # one Devon being down must not break the page
+            return {"url": url, "ok": False, "error": f"{type(e).__name__}: {str(e)[:200]}"}
+
+    @app.get("/api/fleet")
+    async def fleet():
+        """Every Devon in FLEET_PEERS plus this one. Fetched here, not by the browser, so the page
+        needs no CORS and the peers' in-cluster addresses don't have to be reachable from a laptop."""
+        own = fleet_entry(getattr(settings, "public_url", "") or "", await healthz(), await incidents(limit=50))
+        peers = [u.rstrip("/") for u in getattr(settings, "fleet_peers", []) or []]
+        async with httpx.AsyncClient(timeout=3) as c:
+            others = await asyncio.gather(*(peer(c, u) for u in peers))
+        return {"devons": [own, *others]}
+
+    @app.get("/fleet")
+    async def fleet_page():
+        return FileResponse(FLEET)
 
     @app.get("/")
     async def board():

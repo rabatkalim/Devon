@@ -83,3 +83,48 @@ def test_removing_a_probe_is_blocked():
     assert "livenessProbe" not in no_probe
     problems = check_fix({"apps/api/deployment.yaml": DEPLOY}, {"apps/api/deployment.yaml": no_probe})
     assert any("removes the livenessProbe" in p for p in problems)
+
+
+# --- paths and kustomizations the model may not use (failure-point audit, 2026-12-21) ----------
+
+NETPOL = """apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-api
+spec:
+  podSelector: {}
+"""
+
+
+def test_path_traversal_is_refused_before_anything_is_written(tmp_path):
+    import asyncio
+    from agent.gate.validate import Gate
+    evil = f"apps/network/../../../..{tmp_path}/pwned.yaml"
+    assert any("normalised" in p or "invalid" in p for p in check_fix({}, {evil: NETPOL}))
+    assert check_fix({}, {"/etc/x.yaml": NETPOL}) and check_fix({}, {"apps/network/./x.yaml": NETPOL})
+    repo = tmp_path / "repo"
+    (repo / "apps").mkdir(parents=True)
+    r = asyncio.run(Gate(tmp_path / "kc", "demo", tmp_path, tmp_path).run(repo, {evil: None}, {evil: NETPOL}))
+    assert not r.passed and not (tmp_path / "pwned.yaml").exists()
+
+
+def test_network_kustomization_may_only_add_files_the_fix_creates():
+    k_old = "resources: []\n"
+    ok = {"apps/network/kustomization.yaml": "resources: [allow-api.yaml]\n", "apps/network/allow-api.yaml": NETPOL}
+    assert check_fix({"apps/network/kustomization.yaml": k_old}, ok) == []
+    for entry in ["https://github.com/x/y//m?ref=v1", "../api", "github.com/x/y", "sub/dir.yaml", "other.yaml"]:
+        bad = {"apps/network/kustomization.yaml": f"resources: [{entry!r}]\n"}
+        assert check_fix({"apps/network/kustomization.yaml": k_old}, bad), entry
+    # Dropping an entry the repo already had (undoing a bad policy) is fine.
+    assert check_fix({"apps/network/kustomization.yaml": "resources: [redis-ingress.yaml]\n"},
+                     {"apps/network/kustomization.yaml": "resources: []\n"}) == []
+
+
+def test_rendered_output_may_only_gain_network_policies():
+    from agent.gate.allowlist import rendered_problems
+    old = "kind: ConfigMap\nmetadata: {name: api-config-aaa}\n---\nkind: Deployment\nmetadata: {name: api}\n"
+    renamed = old.replace("api-config-aaa", "api-config-bbb")
+    assert rendered_problems(old, renamed) == []  # generator hash changed with the content
+    assert rendered_problems(old, old + "---\nkind: NetworkPolicy\nmetadata: {name: p}\n") == []
+    assert "create Deployment/miner" in rendered_problems(old, old + "---\nkind: Deployment\nmetadata: {name: miner}\n")[0]
+    assert "delete Deployment/api" in rendered_problems(old, "kind: ConfigMap\nmetadata: {name: api-config-aaa}\n")[0]

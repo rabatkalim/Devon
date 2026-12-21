@@ -1,0 +1,110 @@
+{{- $fn := include "devon.fullname" . }}
+{{- if .Values.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $fn }}-data
+  labels: {{- include "devon.labels" . | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: { requests: { storage: {{ .Values.persistence.size }} } }
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fn }}
+  labels: {{- include "devon.labels" . | nindent 4 }}
+spec:
+  replicas: 1               # one agent per namespace; two would open duplicate PRs
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: {{- include "devon.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "devon.labels" . | nindent 8 }}
+      annotations:
+        checksum/values: {{ toJson .Values | sha256sum | trunc 16 }}
+    spec:
+      serviceAccountName: {{ $fn }}-agent
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: agent
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          ports: [{ name: http, containerPort: 8088 }]
+          envFrom:
+            - secretRef: { name: {{ include "devon.secret" . }}, optional: true }
+          env:
+            - { name: WATCH_NAMESPACES, value: {{ .Values.watchNamespace | quote }} }
+            - { name: NAMESPACE_SCOPED, value: "true" }
+            - { name: DEVON_NAME, value: {{ include "devon.name" . | quote }} }
+            {{- with .Values.probes }}
+            - { name: PROBES, value: {{ . | quote }} }
+            {{- end }}
+            - { name: GITOPS_REPO, value: {{ .Values.gitops.repo | quote }} }
+            - { name: GITOPS_BRANCH, value: {{ .Values.gitops.branch | quote }} }
+            - { name: GITOPS_APPS_PATH, value: {{ .Values.gitops.appsPath | quote }} }
+            - { name: ARGOCD_NAMESPACE, value: {{ .Values.argocd.namespace | quote }} }
+            - { name: ARGOCD_APP, value: {{ .Values.argocd.app | quote }} }
+            - { name: PROMETHEUS_URL, value: {{ .Values.prometheusUrl | quote }} }
+            - { name: ALERTMANAGER_URL, value: {{ .Values.alertmanagerUrl | quote }} }
+            - { name: LLM_BASE_URL, value: {{ .Values.llm.baseUrl | quote }} }
+            - { name: MODEL_FAST, value: {{ .Values.llm.modelFast | quote }} }
+            - { name: MODEL_SMART, value: {{ .Values.llm.modelSmart | quote }} }
+            - { name: LLM_REASONING_EFFORT, value: {{ .Values.llm.reasoningEffort | quote }} }
+            - { name: DEVON_MODE, value: {{ .Values.mode | quote }} }
+            - { name: ACTIONS_ENABLED, value: {{ .Values.actions.enabled | quote }} }
+            - { name: TELEGRAM_CHAT_ID, value: {{ .Values.telegram.chatId | quote }} }
+            - { name: TELEGRAM_APPROVERS, value: {{ .Values.telegram.approvers | quote }} }
+            - { name: VERIFY_WINDOW_S, value: {{ .Values.verifyWindowS | quote }} }
+            - { name: PUBLIC_URL, value: {{ .Values.publicUrl | quote }} }
+            - { name: FLEET_PEERS, value: {{ .Values.fleetPeers | quote }} }
+            - { name: TOKEN_DIR_GATE, value: /var/run/secrets/devon/gate }
+            - { name: TOKEN_DIR_ACTOR, value: /var/run/secrets/devon/actor }
+            {{- range $k, $v := .Values.extraEnv }}
+            - { name: {{ $k }}, value: {{ $v | quote }} }
+            {{- end }}
+          readinessProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /api/health, port: http }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            failureThreshold: 6
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+            - { name: gate-token, mountPath: /var/run/secrets/devon/gate, readOnly: true }
+            {{- if .Values.actions.enabled }}
+            - { name: actor-token, mountPath: /var/run/secrets/devon/actor, readOnly: true }
+            {{- end }}
+      volumes:
+        - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim: { claimName: {{ $fn }}-data }
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: tmp
+          emptyDir: {}
+        - name: gate-token
+          secret: { secretName: {{ $fn }}-gate-token, defaultMode: 0440 }
+        {{- if .Values.actions.enabled }}
+        - name: actor-token
+          secret: { secretName: {{ $fn }}-actor-token, defaultMode: 0440 }
+        {{- end }}

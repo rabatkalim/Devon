@@ -20,7 +20,7 @@ from kubernetes import watch
 from kubernetes.client.exceptions import ApiException
 
 from agent import detect
-from agent.kube import Kube
+from agent.kube import NAME_RE, Kube
 from agent.signals import Signal
 
 log = logging.getLogger("devon.detect")
@@ -92,8 +92,8 @@ async def run_sweep(kube: Kube, namespaces: list[str], argocd_ns: str, argocd_ap
 
 class Watcher:
     def __init__(self, kube: Kube, namespaces: list[str], argocd_ns: str, emit: Emit, health: DetectorHealth,
-                 loop: asyncio.AbstractEventLoop):
-        self.kube, self.namespaces, self.argocd_ns = kube, namespaces, argocd_ns
+                 loop: asyncio.AbstractEventLoop, argocd_app: str = ""):
+        self.kube, self.namespaces, self.argocd_ns, self.argocd_app = kube, namespaces, argocd_ns, argocd_app
         self.emit_async, self.health, self.loop = emit, health, loop
         self.stop = threading.Event()
 
@@ -102,11 +102,13 @@ class Watcher:
             if s:
                 self.loop.call_soon_threadsafe(self.emit_async, s)
 
-    def _stream(self, name: str, fn, args: tuple, handle) -> None:
+    def _stream(self, name: str, fn, args: tuple, handle, kwargs: dict | None = None) -> None:
         while not self.stop.is_set():
             w = watch.Watch()
             try:
-                for ev in w.stream(fn, *args, timeout_seconds=300):
+                # timeout_seconds ends the watch server-side; _request_timeout ends a connection that went
+                # silent (half-open TCP) client-side, which would otherwise block this thread forever.
+                for ev in w.stream(fn, *args, timeout_seconds=300, _request_timeout=330, **(kwargs or {})):
                     if self.stop.is_set():
                         break
                     obj = ev["object"]
@@ -114,6 +116,7 @@ class Watcher:
                     if ev["type"] in ("ADDED", "MODIFIED"):
                         self._emit(handle(obj))
                     self.health.beat("watch")
+                    self.health.beat(f"watch:{name}")  # per stream, so one dead stream shows in /api/health
             except ApiException as e:
                 if e.status != 410:
                     log.warning("watch %s: %s", name, e.reason)
@@ -124,23 +127,32 @@ class Watcher:
             finally:
                 w.stop()
 
-    def start(self) -> None:
+    def streams(self) -> list[tuple]:
+        """(name, list function, args, handler, kwargs) for every watch stream."""
         k = self.kube
-        streams = []
+        out = []
         for ns in self.namespaces:
-            streams += [
-                (f"pods/{ns}", k.core.list_namespaced_pod, (ns,), lambda o: detect.pod_signals(o)),
-                (f"events/{ns}", k.core.list_namespaced_event, (ns,), lambda o: [detect.event_signal(o)]),
-                (f"deploy/{ns}", k.apps.list_namespaced_deployment, (ns,), detect.deployment_signals),
-                (f"eps/{ns}", k.discovery.list_namespaced_endpoint_slice, (ns,), lambda o: [detect.endpointslice_signal(o)]),
-                (f"pvc/{ns}", k.core.list_namespaced_persistent_volume_claim, (ns,), lambda o: [detect.pvc_signal(o)]),
+            out += [
+                (f"pods/{ns}", k.core.list_namespaced_pod, (ns,), lambda o: detect.pod_signals(o), {}),
+                (f"events/{ns}", k.core.list_namespaced_event, (ns,), lambda o: [detect.event_signal(o)], {}),
+                (f"deploy/{ns}", k.apps.list_namespaced_deployment, (ns,), detect.deployment_signals, {}),
+                (f"eps/{ns}", k.discovery.list_namespaced_endpoint_slice, (ns,), lambda o: [detect.endpointslice_signal(o)], {}),
+                (f"pvc/{ns}", k.core.list_namespaced_persistent_volume_claim, (ns,), lambda o: [detect.pvc_signal(o)], {}),
             ]
-        streams.append(("nodes", k.core.list_node, (), detect.node_signals))
-        streams.append(("argocd", k.custom.list_namespaced_custom_object,
-                        ("argoproj.io", "v1alpha1", self.argocd_ns, "applications"),
-                        lambda o: [detect.argo_app_signal(o, self.namespaces)]))
-        for name, fn, args, handle in streams:
-            threading.Thread(target=self._stream, args=(name, fn, args, handle), daemon=True, name=f"watch-{name}").start()
+        # A namespace-scoped Devon has no permission on nodes, and may read only its own ArgoCD app
+        # (a Role with resourceNames, which allows list/watch only with a matching field selector).
+        if not k.namespace_scoped:
+            out.append(("nodes", k.core.list_node, (), detect.node_signals, {}))
+        argo_kw = {"field_selector": f"metadata.name={self.argocd_app}"} if k.namespace_scoped and self.argocd_app else {}
+        out.append(("argocd", k.custom.list_namespaced_custom_object,
+                    ("argoproj.io", "v1alpha1", self.argocd_ns, "applications"),
+                    lambda o: [detect.argo_app_signal(o, self.namespaces)], argo_kw))
+        return out
+
+    def start(self) -> None:
+        streams = self.streams()
+        for name, fn, args, handle, kw in streams:
+            threading.Thread(target=self._stream, args=(name, fn, args, handle, kw), daemon=True, name=f"watch-{name}").start()
         log.info("watching %d streams", len(streams))
 
 
@@ -191,10 +203,12 @@ class ProbeTarget:
 
     @classmethod
     def parse(cls, spec: str) -> "ProbeTarget":
-        """'demo/api:80/deps=api'"""
-        left, wl = spec.split("=", 1)
-        ns, rest = left.split("/", 1)
+        """'demo/api:80/deps=api'. Raises ValueError on anything else."""
+        left, sep, wl = spec.strip().partition("=")
+        ns, sep2, rest = left.partition("/")
         svc, _, path = rest.partition("/")
+        if not (sep and sep2 and NAME_RE.match(ns) and svc and wl):
+            raise ValueError(f"bad probe spec {spec!r}")
         return cls(ns, svc, "/" + path, wl)
 
 

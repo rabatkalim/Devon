@@ -6,6 +6,7 @@
   devon-chaos barrage            # one fault per workload, at once
   devon-chaos reset              # restore apps/ to the `baseline` tag (new commit, history kept)
   devon-chaos status
+  devon-chaos add-shop           # add the second namespace (shop/) to the gitops repo, for devon-shop
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ class Fault:
     expected: str = ""      # expected diagnosis -> fix, for humans and scenario tests
     fix_class: str = ""
     needs: str = ""         # precondition note; fault refuses to run unless --force
+    app: str = "demo"       # ArgoCD application (= namespace) the fault lands in
     runtime: bool = False   # not a commit: done to a live pod (nothing in git changed)
 
 
@@ -92,8 +94,18 @@ FAULTS: dict[str, Fault] = {
         "needs a CSI driver with volume stats and a size limit (e.g. csi-driver-host-path). With kind's default "
         "local-path provisioner the volume has no quota, so this would fill the laptop's disk."),
         fix_class="pvc_size"),
+    # Second namespace, for one Devon per namespace: only devon-shop should pick these up.
+    "shop-oom-limit": Fault("cart", "cart: tighten memory to free node capacity",
+                            [("shop/cart/deployment.yaml",
+                              "requests: { cpu: 50m, memory: 128Mi }\n            limits: { memory: 512Mi }",
+                              "requests: { cpu: 50m, memory: 64Mi }\n            limits: { memory: 96Mi }")],
+                            expected="limit below usage (~120Mi) -> restore 128Mi/512Mi", fix_class="resources", app="shop"),
+    "shop-bad-image": Fault("storefront", "storefront: bump image to 1.0.3",
+                            [("shop/storefront/deployment.yaml", "image: devon-demo:1.0.0", "image: devon-demo:1.0.3")],
+                            expected="tag does not exist -> back to 1.0.0", fix_class="image", app="shop"),
 }
 BARRAGE = ["oom-limit", "frontend-bad-image", "redis-bad-image"]
+SHOP_SEED = ROOT / "infra/gitops-seed/shop"
 
 
 def repo() -> GitRepo:
@@ -102,17 +114,17 @@ def repo() -> GitRepo:
     return GitRepo(s.gitops_url, ROOT / ".work/chaos-gitops", s.gitops_branch, token, author=("demo-dev", "demo-dev@localhost"))
 
 
-def refresh_argocd() -> None:
+def refresh_argocd(app: str | None = None) -> None:
     """Ask ArgoCD to re-read git now (admin kubeconfig; this is a demo tool, not the agent)."""
     subprocess.run(["kubectl", "--context", (get_settings().kube_context or "kind-devon"), "-n", get_settings().argocd_namespace, "annotate",
-                    "applications.argoproj.io", get_settings().argocd_app, "argocd.argoproj.io/refresh=normal",
+                    "applications.argoproj.io", app or get_settings().argocd_app, "argocd.argoproj.io/refresh=normal",
                     "--overwrite"], capture_output=True)
 
 
-def wedge_one_pod(workload: str = "api") -> str:
+def wedge_one_pod(workload: str = "api", namespace: str = "demo") -> str:
     """Wedge one pod of the workload through the demo app's /chaos/wedge (admin context; demo tool)."""
     s = get_settings()
-    kc = ["kubectl", "--context", s.kube_context or "kind-devon", "-n", s.watch_namespaces[0]]
+    kc = ["kubectl", "--context", s.kube_context or "kind-devon", "-n", namespace]
     pods = subprocess.run(kc + ["get", "pods", "-l", f"app={workload}", "--field-selector=status.phase=Running",
                                 "-o", "jsonpath={.items[*].metadata.name}"], capture_output=True, text=True).stdout.split()
     if len(pods) < 2:
@@ -130,7 +142,7 @@ def wedge_one_pod(workload: str = "api") -> str:
 async def apply(names: list[str], force: bool) -> None:
     runtime = [n for n in names if FAULTS[n].runtime]
     for name in runtime:
-        print(f"injected {name:20s} -> {FAULTS[name].workload}: wedged pod {wedge_one_pod(FAULTS[name].workload)} "
+        print(f"injected {name:20s} -> {FAULTS[name].workload}: wedged pod {wedge_one_pod(FAULTS[name].workload, FAULTS[name].app)} "
               f"({FAULTS[name].expected})")
     names = [n for n in names if not FAULTS[n].runtime]
     if not names:
@@ -143,6 +155,8 @@ async def apply(names: list[str], force: bool) -> None:
             sys.exit(f"refusing to inject {name}: {f.needs} (use --force if your storage is set up)")
         files = {}
         for path, old, new in f.edits:
+            if not (r.dir / path).exists():
+                sys.exit(f"{name}: {path} is not in the gitops repo. For shop faults run `devon-chaos add-shop` first.")
             text = files.get(path) or r.read(path)
             if old not in text:
                 sys.exit(f"{name}: expected text not found in {path}; is a fault already active? Run `devon-chaos reset`.")
@@ -155,13 +169,19 @@ async def apply(names: list[str], force: bool) -> None:
         await r.git("commit", "-q", "-m", f.message)
         print(f"injected {name:20s} -> {f.workload}: {f.expected}")
     await r.git("push", "-q", "origin", f"HEAD:{r.branch}")
-    refresh_argocd()
+    for app in dict.fromkeys(FAULTS[n].app for n in names):
+        refresh_argocd(app)
 
 
 def unwedge() -> None:
     """Delete demo pods that are running but not ready (a wedge Devon didn't clear). Their controller recreates them."""
+    for ns in dict.fromkeys(f.app for f in FAULTS.values()):
+        _unwedge(ns)
+
+
+def _unwedge(namespace: str) -> None:
     s = get_settings()
-    kc = ["kubectl", "--context", s.kube_context or "kind-devon", "-n", s.watch_namespaces[0]]
+    kc = ["kubectl", "--context", s.kube_context or "kind-devon", "-n", namespace]
     out = subprocess.run(kc + ["get", "pods", "-o", "jsonpath={range .items[*]}{.metadata.name} {.status.phase} "
                                "{.status.conditions[?(@.type=='Ready')].status}{'\\n'}{end}"], capture_output=True, text=True).stdout
     stuck = [ln.split()[0] for ln in out.splitlines() if ln.split()[1:3] == ["Running", "False"]]
@@ -177,14 +197,38 @@ async def reset() -> None:
     await r.git("fetch", "-q", "origin", "tag", "baseline")
     shutil.rmtree(r.dir / "apps")
     await r.git("checkout", "baseline", "--", "apps")
+    # shop/ came after the baseline tag in existing repos; its baseline is the seed in this repo.
+    if (r.dir / "shop").exists():
+        shutil.rmtree(r.dir / "shop")
+        if (await r.git("ls-tree", "-d", "baseline", "shop")).strip():
+            await r.git("checkout", "baseline", "--", "shop")
+        else:
+            shutil.copytree(SHOP_SEED, r.dir / "shop")
     await r.git("add", "-A")
     if not (await r.git("status", "--porcelain")).strip():
-        print("apps/ already matches baseline")
+        print("apps/ (and shop/) already match baseline")
         return
     await r.git("commit", "-q", "-m", "reset demo manifests to baseline")
     await r.git("push", "-q", "origin", f"HEAD:{r.branch}")
     refresh_argocd()
-    print("reset apps/ to baseline")
+    if (r.dir / "shop").exists():
+        refresh_argocd("shop")
+    print("reset to baseline")
+
+
+async def add_shop() -> None:
+    """Add shop/ (the second namespace) to the gitops repo. Leaves apps/ alone."""
+    r = repo()
+    await r.sync()
+    if (r.dir / "shop").exists():
+        print("shop/ already in the gitops repo")
+        return
+    shutil.copytree(SHOP_SEED, r.dir / "shop")
+    await r.git("add", "-A")
+    await r.git("commit", "-q", "-m", "add shop namespace (second team)")
+    await r.git("push", "-q", "origin", f"HEAD:{r.branch}")
+    refresh_argocd("shop")
+    print("added shop/; ArgoCD application `shop` syncs it (./run.sh --in-cluster applies the Application)")
 
 
 async def status() -> None:
@@ -207,6 +251,7 @@ def main() -> None:
     sub.add_parser("barrage")
     sub.add_parser("reset")
     sub.add_parser("status")
+    sub.add_parser("add-shop")
     a = p.parse_args()
     if a.cmd == "list":
         for n, f in FAULTS.items():
@@ -219,6 +264,8 @@ def main() -> None:
         asyncio.run(reset())
     elif a.cmd == "status":
         asyncio.run(status())
+    elif a.cmd == "add-shop":
+        asyncio.run(add_shop())
 
 
 if __name__ == "__main__":

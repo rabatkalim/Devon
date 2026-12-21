@@ -24,16 +24,30 @@ alertmanager:
       group_wait: 10s
       group_interval: 30s
       repeat_interval: 30m
-      # Override the chart's default sub-routes; Watchdog goes to the agent as its heartbeat.
+      # Override the chart's default sub-routes. One Devon per namespace: each namespace's alerts go to
+      # its own Devon; everything else (demo, nodes) to devon-agent. Watchdog is every Devon's heartbeat,
+      # so it goes to all of them (continue: true).
       routes:
         - receiver: devon-agent
           matchers: ['alertname = "Watchdog"']
           repeat_interval: 2m
+          continue: true
+        - receiver: devon-shop
+          matchers: ['alertname = "Watchdog"']
+          repeat_interval: 2m
+        - receiver: devon-shop
+          matchers: ['namespace = "shop"']
     receivers:
       - name: "null"
       - name: devon-agent
         webhook_configs:
           - url: AGENT_WEBHOOK
             send_resolved: true
+            http_config: { authorization: { credentials: "WEBHOOK_TOKEN" } }   # line removed by run.sh when empty
+      - name: devon-shop
+        webhook_configs:
+          - url: SHOP_WEBHOOK
+            send_resolved: true
+            http_config: { authorization: { credentials: "WEBHOOK_TOKEN" } }
 prometheusOperator:
   resources: { requests: { cpu: 50m, memory: 64Mi } }
