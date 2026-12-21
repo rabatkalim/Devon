@@ -176,15 +176,17 @@ class Judge:
     clean_since: float | None = None
     last_fix_problem: str = ""
 
-    def observe_main(self, found: list[tuple[str, str]], now: float) -> None:
-        if not found:
-            self._soft_streak = 0
-            return
-        for sym, summary in found:
-            self.seen.setdefault(sym, summary)
+    def observe_main(self, found: list[tuple[str, str]], now: float, control: set[str] | None = None) -> None:
+        """`control`: symptoms the -fix copy shows at the same moment. Both copies start from scratch side by
+        side, so a soft symptom they share (probes failing while redis waits for its volume, say) is the
+        sandbox starting up, not the fault. Hard symptoms count regardless."""
         hard = any(sym in HARD_SYMPTOMS for sym, _ in found)
-        # A soft symptom (not ready, no endpoints, probe failing) only counts after start-up, twice in a row.
-        self._soft_streak = self._soft_streak + 1 if now - self.start >= self.settle_s else 0
+        soft = [(s, m) for s, m in found if s not in HARD_SYMPTOMS and s not in (control or set())]
+        for sym, summary in [f for f in found if f[0] in HARD_SYMPTOMS] + soft:
+            self.seen.setdefault(sym, summary)
+        # A soft symptom (not ready, no endpoints, probe failing) only counts after start-up, twice in a row,
+        # and only if the control copy doesn't have it too.
+        self._soft_streak = self._soft_streak + 1 if soft and now - self.start >= self.settle_s else 0
         if hard or self._soft_streak >= 2:
             self.reproduced = True
 
@@ -301,9 +303,9 @@ class Simulator:
             while True:
                 await asyncio.sleep(self.poll_s)
                 now = time.time()
-                m_found, _ = await asyncio.to_thread(self._observe, ns_main, workload, judge.start)
-                judge.observe_main(m_found, now)
                 f_found, rolled = await asyncio.to_thread(self._observe, ns_fix, workload, judge.start)
+                m_found, _ = await asyncio.to_thread(self._observe, ns_main, workload, judge.start)
+                judge.observe_main(m_found, now, control={s for s, _ in f_found})
                 judge.observe_fix(f_found, rolled, now)
                 if (judge.reproduced and judge.fixed(now)) or now >= deadline:
                     break

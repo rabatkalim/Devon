@@ -117,6 +117,19 @@ def test_hard_symptom_reproduces_at_once_soft_one_only_after_startup():
     assert j.reproduced
 
 
+def test_a_soft_symptom_both_copies_share_is_start_up_not_the_fault():
+    j = Judge("api", {"OOMKilled"}, settle_s=30, start=0)
+    for now in (35, 40, 45, 50):  # healthy app on both sides; redis still coming up in both
+        j.observe_main([("ProbeFailed", "GET api/deps -> 503")], now, control={"ProbeFailed"})
+    assert not j.reproduced and "not reproduced" in j.summary()
+    j.observe_main([("ProbeFailed", "GET api/deps -> 503")], 55, control=set())  # only the broken copy now
+    j.observe_main([("ProbeFailed", "GET api/deps -> 503")], 60, control=set())
+    assert j.reproduced
+    j = Judge("api", {"OOMKilled"}, settle_s=30, start=0)
+    j.observe_main([("OOMKilled", "api OOMKilled")], 5, control={"OOMKilled"})  # hard symptoms always count
+    assert j.reproduced
+
+
 def test_fix_must_roll_out_and_stay_clean():
     j = Judge("api", set(), healthy_s=30, start=0)
     j.observe_fix([], rolled_out=False, now=5)
