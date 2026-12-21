@@ -40,6 +40,9 @@ def overview(incidents: list[dict], transitions) -> dict:
         "total": len(kept), "fixed": count["fixed"], "handed": count["handed"], "open": count["open"],
         "noise": len(incidents) - len(kept), "tokens": sum(i["tokens"] or 0 for i in incidents),
         "auto": sum(1 for i in fixed if i["approver"] == AUTO_APPROVER),
+        # Extra agents (MULTI_AGENT). An objection that a second investigation settled counts too.
+        "reviewed": sum(1 for i in incidents if i.get("review")),
+        "objected": sum(1 for i in incidents if (r := i.get("review")) and (r["result"] == "disagreed" or r.get("again"))),
         "median_fix_s": median(i["resolved"] - i["created"] for i in fixed) if fixed else None,
         "median_wait_s": median(waits) if waits else None,
         "causes": [{"cause": c, "count": n} for c, n in Counter(cause(i) for i in kept).most_common()],

@@ -96,6 +96,7 @@ make scenarios              # every catalog fault end to end (needs `make up` + 
 | Fix fails the validation gate | +1 (FIXER corrects it) |
 | Rejected in Telegram | +1 (re-run with the reason) |
 | Trust mode is about to apply a simple fix by itself | +1: the blind second opinion |
+| `MULTI_AGENT=true` and the incident is important | +2: a blind diagnostician and a skeptic (+1 per skeptic tool look-up, at most 2). If one objects: +1 investigation and the review again |
 | Postmortem | 0, built from the incident record |
 | Explain button | 1 per press |
 
@@ -113,6 +114,22 @@ A typical incident is **one call of about 4–5K tokens**; the scoreboard API re
 - In the cluster (`./run.sh --in-cluster`, Helm chart `deploy/devon`) there is one Devon per namespace, each with Roles in its own namespace only (and read access to its own ArgoCD Application): no ClusterRole, no Secrets.
 - `API_TOKEN` protects approve, reject and clear on the scoreboard, and `WEBHOOK_TOKEN` protects the alert webhook. Both are empty by default (fine on a laptop; the agent warns); set them before the page is reachable from other machines.
 - Logs and events are passed to the model as data, and the model's tools cannot write.
+
+## Extra agents for important incidents
+
+With `MULTI_AGENT=true` (off by default) two more agents check the investigator's answer before a person sees it (`agent/review.py`):
+
+| Agent | Sees | Job |
+|---|---|---|
+| Investigator | evidence, memory, team rules | diagnosis and fix, as always |
+| Blind diagnostician (`MODEL_FAST`) | evidence only | its own diagnosis; plain code compares the two |
+| Skeptic (`MODEL_SMART`, read-only tools) | evidence and the proposal | find what proves the proposal wrong, with a quote |
+
+- **When.** The fix isn't simple, an earlier answer was sent back, a similar problem had a fix that failed, or Devon wants to hand over or ignore the incident. A simple first-try fix gets no extra calls. Not covered: an incident dropped as a symptom of another open one.
+- **The judge is plain code.** If a reviewer objects, Devon investigates once more with the objection. If they still don't agree, a person decides and sees every view on the Why tab. An incident Devon wanted to ignore goes to an engineer instead.
+- **An objection needs evidence.** Code checks that the skeptic's quote really is in the evidence, a tool result or the diff. Without that it is shown but doesn't send Devon back.
+- **They can only object.** Agreement skips no check and no approval, and models can be wrong together. In Trust mode a reviewed fix is applied only if both agree.
+- **Cost.** On a free-tier key expect rate-limit waits. Compare `make eval` with it on and off before relying on it.
 
 ## Memory: learning from past incidents
 

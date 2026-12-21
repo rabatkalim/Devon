@@ -26,6 +26,7 @@ class FakeLLM:
     def __init__(self, diag=DIAG, triage=None):
         self.diag, self.triage = diag, triage or {"actionable": True, "severity": "critical", "duplicate_of": None}
         self.feedback, self.fixer_calls = [], 0
+        self.skeptic, self.skeptic_inputs = {"objects": False, "objection": None, "quote": None}, []
         self.opinion, self.blind_inputs = {}, []  # opinion: what the blind second call says differently
 
     async def json(self, system, user, smart=False, usage=None):
@@ -40,6 +41,11 @@ class FakeLLM:
         return dict(FIX)
 
     async def run_tools(self, system, user, tools, max_calls=15, usage=None, on_step=None):
+        if system == prompts.SKEPTIC:
+            self.skeptic_inputs.append(user)
+            if isinstance(self.skeptic, Exception):
+                raise self.skeptic
+            return dict(self.skeptic)
         self.feedback.append(user)
         fix = FIX if self.diag.get("fix_class") not in (None, "none") else {"files": [], "risk": "low", "confidence": 0.9}
         return {**self.diag, **self.triage, "fix": fix}

@@ -162,6 +162,11 @@ class Memory:
         sql = f"SELECT * FROM rules WHERE {' AND '.join(where)} ORDER BY ts DESC"
         return [dict(r) for r in self.store._x(sql, tuple(args)).fetchall()]
 
+    def failed_fixes(self, incident_ids: list[int]) -> list[int]:
+        """Which of these past incidents had a fix that was applied and did not help."""
+        ids = set(incident_ids)
+        return sorted(les["incident_id"] for les in self.lessons() if les["incident_id"] in ids and les["cause_status"] == "disproved")
+
     def recall(self, namespace: str, workload: str, symptoms: set[str], files: set[str] = frozenset(),
                exclude: int | None = None, k: int = 3) -> list[tuple[int, dict]]:
         """Past lessons like this incident, best first: same workload +3, each shared symptom +2, each

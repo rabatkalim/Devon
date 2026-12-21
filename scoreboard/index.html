@@ -373,7 +373,24 @@ const COMMIT = {passed: ["healthy", "The blamed commit checks out in git"], fail
 const COMMIT_HELP = ["Commit check", "Devon looks the blamed commit up in git: it must be live, be older than the problem and have changed this service's files. If not, the cause may be wrong and a person always decides."];
 const commitRow = (i) => { const c = i.commit_check, [tone, words] = COMMIT[c?.status] || []; return tone ? check(tone, c.status === "passed" ? words : `${words}: ${esc(c.detail)}`, COMMIT_HELP) : ""; };
 const doubted = (i) => i.commit_check?.status === "failed";
-const stepText = (s) => s.kind === "tool" ? TOOL[s.name] || `Running ${s.name}` : s.kind === "action" ? `Cluster action: ${s.name}` : s.kind === "second_opinion" ? SECOND[s.name]?.[1] || "Asked for a blind second opinion" : STEP[s.kind] || sentence(`${s.kind} ${s.name}`);
+// Important incidents only (MULTI_AGENT): a blind diagnostician and a skeptic check the investigator's answer.
+const REVIEW = {agreed: ["healthy", "Two more agents checked this and agree"], disagreed: ["broken", "Another agent does not agree"], incomplete: ["muted", "The extra review is not conclusive"]};
+const REVIEW_STEP = {started: "Asked two more agents to check the answer", "sent back": "Investigating again because an agent objected"};
+const reviewRow = (i) => { const r = i.review, [tone, words] = REVIEW[r?.result] || []; return tone ? check(tone, `${words}${r.reason ? `: ${esc(r.reason)}` : ""}${r.again ? ". Devon had already looked again after an earlier objection" : ""}`,
+  ["Extra review", `Two more AI agents checked this because ${(r.why || []).join(", and ")}. They can object, but never approve or apply a fix.`]) : secondRow(i); };
+const VOICE = {agreed: ["healthy", "agrees"], accepted: ["healthy", "found nothing wrong"], disagreed: ["broken", "does not agree"], objected: ["broken", "objects"], unsupported: ["muted", "objects, without evidence"], unavailable: ["muted", "gave no answer"]};
+// Each agent's own words, one under the other, so a person can judge who is right.
+function voicesHtml(d) {
+  const r = d.review;
+  if (!r) return "";
+  const row = (who, res, text) => { const [tone, words] = VOICE[res] || ["muted", res]; return check(tone, `<b>${who}</b> ${esc(words)}${text ? `<br>${text}` : ""}`); };
+  const b = r.blind || {}, s = r.skeptic || {};
+  return `<h2${help("What each agent said", "The investigator wrote the answer. The blind agent saw only the evidence. The skeptic saw the answer and tried to prove it wrong.")}>What each agent said</h2><ul class="checks">
+    ${check("muted", `<b>Investigator</b><br>${esc(d.root_cause || "No cause given.")}`)}
+    ${row("Blind agent", b.result, b.root_cause ? `${esc(b.root_cause)}${b.suspect_commit ? ` Blames commit <code>${esc(String(b.suspect_commit).slice(0, 7))}</code>.` : " Blames no commit."}` : esc(b.reason || ""))}
+    ${row("Skeptic", s.result, `${esc(s.objection || (s.result === "unavailable" ? s.reason : "") || "")}${s.quote ? `<br>Evidence: <code>${esc(s.quote)}</code>` : ""}`)}</ul>`;
+}
+const stepText = (s) => s.kind === "review" ? REVIEW[s.name]?.[1] || REVIEW_STEP[s.name] || "Extra review" : s.kind === "tool" ? TOOL[s.name] || `Running ${s.name}` : s.kind === "action" ? `Cluster action: ${s.name}` : s.kind === "second_opinion" ? SECOND[s.name]?.[1] || "Asked for a blind second opinion" : STEP[s.kind] || sentence(`${s.kind} ${s.name}`);
 
 const help = (title, text) => ` data-help="${esc(title)}" data-text="${esc(text)}"`;
 const STATE_HELP = {
@@ -537,6 +554,7 @@ function leftHtml(i) {
 
 function proofHtml(i) {
   const g = detail?.gate, rows = [];
+  if (i.review) rows.push(reviewRow(i));
   if (i.commit_check && i.commit_check.status !== "passed") rows.push(commitRow(i));
   if (!g?.checks?.length) return rows.length ? `<ul class="checks">${rows.join("")}</ul>` : "";
   const sim = g.checks.find(c => c.name === "simulation"), ran = g.checks.filter(c => c !== sim), bad = ran.filter(c => !c.ok), left = ran.filter(c => c.ok && wasSkipped(c)).length, rest = ran.length - left;
@@ -546,7 +564,7 @@ function proofHtml(i) {
   if (ran.length) rows.push(bad.length ? check("broken", `Failed: ${esc(bad.map(c => c.name).join(", "))}`, ["Safety checks", "A fix that fails a check is never offered for approval."]) : check("healthy", left ? `Passed ${rest} safety checks, ${left} skipped` : `Passed all ${rest} safety checks`, ["Safety checks", `Automatic tests every fix must pass before you see it: ${ran.map(c => c.name).join(", ")}. Open Evidence for each one.`]));
   if (i.fix_risk || i.complexity) rows.push(check(i.fix_risk === "low" && i.complexity === "simple" ? "healthy" : "muted",
     [i.fix_risk && `${sentence(esc(i.fix_risk))} risk`, i.complexity && (LEVEL[i.complexity] || esc(i.complexity)).replace(/^(L\d) /, "level $1, ")].filter(Boolean).join(", "), ["Risk and level", LEVEL_HELP[i.complexity] || "How much could go wrong if this fix is wrong."]));
-  if (i.second_opinion) rows.push(secondRow(i));
+  if (i.second_opinion && !i.review) rows.push(secondRow(i));
   const past = (detail.memory?.lessons || []).filter(l => l.outcome === "resolved").reduce((n, l) => n + (l.times || 1), 0);
   if (past) rows.push(check("healthy", `Devon fixed ${plural(past, "similar problem")} before`, ["Past experience", "Devon looked at these before choosing this fix. Open Why to see them."]));
   if (g.blast_radius?.length) rows.push(check("muted", `Affects ${esc(g.blast_radius.join("; "))}`, ["What this touches", "The only parts of the system this fix changes, and what restarts because of it."]));
@@ -568,7 +586,7 @@ function panelHtml(i) {
   if (i.state === "ESCALATED") {
     let r = i.escalate_reason || last;
     if (i.root_cause && r.startsWith(i.root_cause)) r = r.slice(i.root_cause.length).replace(/^\s*Needs a human:\s*/, "").trim();
-    return `<section class="panel bad"><h2>Devon handed this to an engineer</h2><p>${esc(r || "Devon could not find a fix it is allowed to make.")}</p></section>`;
+    return `<section class="panel bad"><h2>Devon handed this to an engineer</h2><p>${esc(r || "Devon could not find a fix it is allowed to make.")}</p>${i.review ? `<ul class="checks after">${reviewRow(i)}</ul>` : ""}</section>`;
   }
   if (i.state === "RESOLVED") {
     const by = i.approver === "devon (trust)" ? "Devon applied this simple fix by itself." : i.approver ? `Approved by ${esc(i.approver === "web" ? "someone on this page" : i.approver)}.` : "";
@@ -589,17 +607,17 @@ function whyHtml(d) {
   const reason = f.why || f.summary || (d.state === "ESCALATED" ? d.escalate_reason : "") || (d.fix_title ? "Devon gave no separate reason for this fix." : "Devon has not chosen a fix yet.");
   const facts = [...no, d.suspect_commit && check("muted", `Traced to commit <code>${esc(String(d.suspect_commit).slice(0, 7))}</code>${d.suspect_author ? ` by ${esc(d.suspect_author.name)}` : ""}${d.suspect_change ? `: ${esc(d.suspect_change)}` : ""}`),
     d.confidence != null && check("muted", `${pct(d.confidence)} sure of the cause${d.fix_confidence != null ? `, ${pct(d.fix_confidence)} sure of the fix` : ""}`, ["How sure Devon is", `The AI model's own estimate, not a guarantee. Below ${pct(d.trust_min_confidence)}, Devon always asks a person.`]),
-    commitRow(d), secondRow(d), d.complexity_reason && check("muted", esc(d.complexity_reason), [LEVEL[d.complexity] || "Level", LEVEL_HELP[d.complexity] || ""]), d.trust_reason && check("muted", `Needs approval: ${esc(d.trust_reason)}`)].filter(Boolean);
+    commitRow(d), reviewRow(d), d.complexity_reason && check("muted", esc(d.complexity_reason), [LEVEL[d.complexity] || "Level", LEVEL_HELP[d.complexity] || ""]), d.trust_reason && check("muted", `Needs approval: ${esc(d.trust_reason)}`)].filter(Boolean);
   const good = past.filter(l => l.outcome === "resolved").length;
   const lead = !past.length ? "Nothing similar has happened before, so Devon chose from the evidence alone." : `Before choosing, Devon looked at ${plural(past.length, "similar past problem")}. ${good === past.length ? (good === 1 ? "It was fixed." : "All were fixed.") : `${good} of ${past.length} ${good === 1 ? "was" : "were"} fixed.`}`;
-  return `<div tabindex="0" role="region" aria-label="Why this fix"><h2>${d.fix_title ? "Why this fix" : "Why no fix yet"}</h2><p class="lead">${esc(reason)}</p><ul class="checks">${facts.join("")}</ul></div>
+  return `<div tabindex="0" role="region" aria-label="Why this fix"><h2>${d.fix_title ? "Why this fix" : "Why no fix yet"}</h2><p class="lead">${esc(reason)}</p><ul class="checks">${facts.join("")}</ul>${voicesHtml(d)}</div>
     <div tabindex="0" role="region" aria-label="What happened before"><h2>What happened before</h2><p>${lead}</p><ul>${past.map(l => { const [words, tone] = LESSON[l.outcome] || [l.outcome, "muted"];
       return `<li><button class="q ${tone}" data-pick="${l.incident_id}" data-key="l${l.incident_id}"><i aria-hidden="true"></i><b>${esc(l.workload)} #${l.incident_id}${l.times > 1 ? `, ${l.times} times` : ""}</b><time>${new Date(l.ts * 1000).toLocaleDateString("en-GB", {day: "numeric", month: "short"})}</time><span>${esc(words)}${l.worked ? `: ${esc(l.worked)}` : ""}</span>${LESSON_CAUSE[l.cause_status] ? `<span>${LESSON_CAUSE[l.cause_status]}</span>` : ""}${l.failed.slice(0, 2).map(x => `<span>Did not work: ${esc(x)}</span>`).join("")}</button></li>`; }).join("")}</ul></div>
     <div tabindex="0" role="region" aria-label="Team rules"><h2${help("Team rules", "Standing instructions from your team. Devon reads them before every fix.")}>Team rules it was given</h2>${rules.length ? `<ul class="plain">${rules.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : "<p>No team rules yet.</p>"}<p class="dim">Rejecting a fix with a reason adds a rule. In Telegram, approvers add one with /remember.</p></div>`;
 }
 
 function evidenceHtml(d) {
-  const steps = [...d.transitions.map(t => ({ts: t.ts, t: (STATE[t.to] || [t.to])[0], n: t.note})), ...d.steps.map(s => ({ts: s.ts, t: stepText(s), n: s.kind === "second_opinion" ? "" : (s.detail || "").split("\n")[0].slice(0, 180)}))]
+  const steps = [...d.transitions.map(t => ({ts: t.ts, t: (STATE[t.to] || [t.to])[0], n: t.note})), ...d.steps.map(s => ({ts: s.ts, t: stepText(s), n: s.kind === "second_opinion" || (s.kind === "review" && REVIEW[s.name]) ? "" : (s.detail || "").split("\n")[0].slice(0, 180)}))]
     .sort((a, b) => a.ts - b.ts).map(s => `<li><time>${dur(Math.max(0, s.ts - d.created))}</time><div>${esc(s.t)}${s.n ? `<small>${esc(s.n)}</small>` : ""}</div></li>`).join("");
   const f = [["Incident", `#${d.id}`], ["What changed", d.suspect_change], ["Changed by", d.suspect_author && `${d.suspect_author.name}, ${stamp(d.suspect_author.ts)}`], ["Sure of the cause", d.confidence != null && pct(d.confidence)], ["Sure of the fix", d.fix_confidence != null && pct(d.fix_confidence)],
     ["Needed to skip approval", d.fix_title && pct(d.trust_min_confidence)], ["Complexity", d.complexity && `${LEVEL[d.complexity] || d.complexity}. ${d.complexity_reason || ""}`], ["Second opinion", d.second_opinion && sentence(d.second_opinion)], ["Trust decision", d.trust_reason],
@@ -737,6 +755,7 @@ function renderOverview() {
     ["Typical time to fix", o.median_fix_s != null ? dur(o.median_fix_s) : "None yet", diff(o.median_fix_s, was.median_fix_s, "slower", "faster", dur), "From noticing a problem to a confirmed fix. Half took less than this, half took more."],
     ["Typical wait for approval", o.median_wait_s != null ? dur(o.median_wait_s) : "None", o.fixed ? `${o.auto} of ${o.fixed} fixes needed no approval` : "No fixes yet", "How long a ready fix waited for a person. This time is part of the time to fix."],
     ["Model use", `${(o.tokens / 1000).toFixed(1)}K tokens`, o.total + o.noise ? `About ${(o.tokens / 1000 / (o.total + o.noise)).toFixed(1)}K per problem` : "No model calls", "How much Devon used the AI model. Tokens are the units it is billed by. False alarms are included."]];
+  if (o.reviewed) figs.push(["Extra reviews", o.reviewed, o.objected ? `Another agent objected in ${o.objected}` : "No objections", "Important problems where two more AI agents checked Devon's answer. An objection sends Devon to look again, and then a person decides."]);
   put("o-top", `<h1>${lead}</h1>${list ? `<p class="sub">${list}.</p>` : ""}<dl class="figures">${figs.map(([k, v, c, t]) => `<div${help(k, t)}><dt>${k}</dt><dd>${v}<small>${c}</small></dd></div>`).join("")}</dl>`);
   const need = o.attention;
   put("attention", need.length ? `<ul>${need.map(i => { const [words, tone] = stateOf(i);

@@ -52,7 +52,8 @@ def disagreement(diagnosis: dict, opinion: dict, steps: list[dict] | None = None
     return None
 
 
-async def ask(llm, pack: str, diagnosis: dict, usage, steps: list[dict] | None = None) -> dict:
+async def ask(llm, pack: str, diagnosis: dict, usage, steps: list[dict] | None = None,
+              compare=disagreement) -> dict:
     """One model call that sees only the evidence pack. Any failure counts as "not confirmed"."""
     try:
         # MODEL_FAST: by default a different model, so also a separate per-minute budget on Groq.
@@ -60,5 +61,5 @@ async def ask(llm, pack: str, diagnosis: dict, usage, steps: list[dict] | None =
         opinion = {k: _clean(k, answer.get(k)) for k in FIELDS}
     except Exception as e:
         return {"result": "unavailable", "reason": f"the blind second opinion failed ({type(e).__name__})"}
-    why = disagreement(diagnosis, opinion, steps)
+    why = compare(diagnosis, opinion, steps)
     return {"result": "disagreed" if why else "agreed", "reason": why, **opinion}

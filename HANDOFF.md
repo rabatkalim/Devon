@@ -34,6 +34,7 @@ Known gaps: `run.sh` hasn't had a full run against a cluster yet. Set `API_TOKEN
 | C. Simulation (A2-1, A2-2, D1-1..D1-4) | `SIMULATE=true`, needs `infra/rbac/sim.yaml` + `make kubeconfigs` | `agent/simulate.py`, gate check 7. Kyverno replaced by a built-in ValidatingAdmissionPolicy |
 | D. One Devon per namespace (A2-3, D2-2..D2-6, F-5) | `./run.sh --in-cluster`, `make shop` to add `shop/` to the gitops repo | `deploy/devon`, `Dockerfile`, `infra/gitops-seed/shop`, `/` (choose a Devon) |
 | E. Eval (A2-4) | `make eval RUNS=3` | `tests/eval/harness.py` |
+| Extra agents for important incidents | `MULTI_AGENT=true` | `agent/review.py`: a blind diagnostician and a skeptic; plain code judges. Not yet run with a real model |
 | Hardening | `API_TOKEN`, `WEBHOOK_TOKEN` | Gate path checks, git recovery, orphan-PR closing, retry after Devon's own failures |
 
 Not yet run live: the simulation and the in-cluster Devons need a cluster run; the eval needs the real GitHub token (P1).
