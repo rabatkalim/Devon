@@ -15,7 +15,7 @@ DIAG = {"root_cause": "limit too low", "evidence": ["OOMKilled"], "suspect_commi
         "confidence": 0.9, "fix_class": "resources", "fix_hint": "restore", "escalate_reason": None}
 
 
-FIX = {"title": "api: restore limit", "summary": "s", "risk": "low",
+FIX = {"title": "api: restore limit", "summary": "s", "risk": "low", "confidence": 0.9,
        "files": [{"path": "apps/api/deployment.yaml", "content": "new\n"}]}
 
 
@@ -32,7 +32,7 @@ class FakeLLM:
 
     async def run_tools(self, system, user, tools, max_calls=15, usage=None, on_step=None):
         self.feedback.append(user)
-        fix = FIX if self.diag.get("fix_class") not in (None, "none") else {"files": []}
+        fix = FIX if self.diag.get("fix_class") not in (None, "none") else {"files": [], "risk": "low", "confidence": 0.9}
         return {**self.diag, **self.triage, "fix": fix}
 
     async def text(self, *a, **k):
@@ -46,6 +46,7 @@ class FakeRepo:
     def list_files(self, sub): return ["apps/api/deployment.yaml"]
     def read(self, p): return "old\n api \n"
     async def show(self, sha): return "diff"
+    async def restores_previous(self, *a): return True
     async def commit_branch(self, *a): return "branchsha"
     async def revert(self, sha, msg): return "revertsha"
     async def commit_main(self, *a): return "pmsha"
@@ -54,7 +55,10 @@ class FakeRepo:
 class FakeHost:
     def __init__(self): self.closed, self.merged, self.comments = [], [], []
     async def open_pr(self, branch, title, body): return 7, "https://example/pr/7"
-    async def merge_pr(self, n, title): self.merged.append(n); return "mergesha"
+    async def merge_pr(self, n, title, head_sha):
+        self.head_sha = head_sha
+        self.merged.append(n)
+        return "mergesha"
     async def close_pr(self, n, comment=""): self.closed.append((n, comment))
     async def comment(self, n, body): self.comments.append((n, body))
 

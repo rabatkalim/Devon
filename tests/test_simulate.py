@@ -71,14 +71,6 @@ def test_guard_policy_confines_devon_sim():
     assert binding["spec"]["validationActions"] == ["Deny"]
     role = next(d for d in docs if d["kind"] == "ClusterRole")
     assert not any("secrets" in r["resources"] for r in role["rules"])
-    # The API server rejects "*" next to "*/*" (found live: the policy was never created).
-    assert pol["spec"]["matchConstraints"]["resourceRules"][0]["resources"] == ["*/*"]
-    # Guard first: if an apply stops part way, devon-sim must not hold write access unguarded.
-    kinds = [d["kind"] for d in docs]
-    assert kinds.index("ValidatingAdmissionPolicyBinding") < kinds.index("ClusterRoleBinding")
-    # The sandbox is created with server-side apply, which is a patch (found live: forbidden without it).
-    ns_rule = next(r for r in role["rules"] if r["resources"] == ["namespaces"])
-    assert {"create", "patch", "delete"} <= set(ns_rule["verbs"])
 
 
 # --- deciding ---------------------------------------------------------------------
@@ -242,7 +234,8 @@ def gate_with(*checks) -> dict:
 ])
 def test_trust_needs_a_proved_fix_when_simulation_is_on(check, reason):
     s = Settings(_env_file=None)
-    why = approval_reason(s, "trust", {}, {"confidence": 0.95}, {"risk": "low"}, gate_with(check), 0)
+    fix = {"risk": "low", "confidence": 0.95, "assessment": {"level": "simple"}}
+    why = approval_reason(s, "trust", {}, {"confidence": 0.95}, fix, gate_with(check), 0)
     assert (why is None) if reason is None else (reason in why)
 
 

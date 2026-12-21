@@ -86,7 +86,7 @@ def fix(user: str) -> dict:
                     title = f"revert: {f.message}"
         if new != content:
             out.append({"path": path, "content": new})
-    return {"title": title, "summary": "Restore the value from before the faulty commit.", "risk": "low",
+    return {"title": title, "confidence": 0.9, "summary": "Restore the value from before the faulty commit.", "risk": "low",
             "files": out, "notes": ""}
 
 
