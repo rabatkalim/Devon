@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 from agent.server import create_app
-from agent.store import Store
+from agent.store import STATES, Store
 
 DIAG = {"root_cause": "limit too low", "evidence": ["OOMKilled x3", "limit 96Mi", "usage 120Mi", "fourth line"],
         "suspect_commit": "abc1234", "suspect_change": "memory limit 512Mi -> 96Mi",
@@ -52,7 +52,17 @@ def test_list_handles_incident_without_diagnosis():
 
 def test_board_is_served():
     r = client(Store(":memory:")).get("/")
-    assert r.status_code == 200 and "Behind the scenes" in r.text
+    assert r.status_code == 200 and "Apply this fix?" in r.text
+
+
+def test_board_knows_every_state_and_keeps_the_controls():
+    """The board has its own words for each state; a new state in the store must get some too."""
+    html = client(Store(":memory:")).get("/").text
+    words = html[html.index("const STATE = {"):html.index("const stateOf")]
+    assert [s for s in STATES if f"{s}:" not in words] == []
+    for control in ('data-act="approve"', 'data-act="reject"', 'data-act="explain"', 'data-mode="trust"', 'data-mode="notrust"',
+                    'href="#overview"', 'data-hours="24"', 'href="#ask"', 'id="ask-form"'):
+        assert control in html
 
 
 def test_clear_hides_only_finished_incidents_and_restore_brings_them_back():

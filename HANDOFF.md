@@ -32,7 +32,7 @@ Known gaps: `run.sh` hasn't had a full run against a cluster yet. Set `API_TOKEN
 | Feature | Flag / command | Code |
 |---|---|---|
 | C. Simulation (A2-1, A2-2, D1-1..D1-4) | `SIMULATE=true`, needs `infra/rbac/sim.yaml` + `make kubeconfigs` | `agent/simulate.py`, gate check 7. Kyverno replaced by a built-in ValidatingAdmissionPolicy |
-| D. One Devon per namespace (A2-3, D2-2..D2-6, F-5) | `./run.sh --in-cluster`, `make shop` to add `shop/` to the gitops repo | `deploy/devon`, `Dockerfile`, `infra/gitops-seed/shop`, `/fleet` |
+| D. One Devon per namespace (A2-3, D2-2..D2-6, F-5) | `./run.sh --in-cluster`, `make shop` to add `shop/` to the gitops repo | `deploy/devon`, `Dockerfile`, `infra/gitops-seed/shop`, `/` (choose a Devon) |
 | E. Eval (A2-4) | `make eval RUNS=3` | `tests/eval/harness.py` |
 | Hardening | `API_TOKEN`, `WEBHOOK_TOKEN` | Gate path checks, git recovery, orphan-PR closing, retry after Devon's own failures |
 
@@ -168,7 +168,7 @@ A script that runs every catalog fault N times through the real loop and records
 1. NoTrust: inject `oom-limit`. The card shows "reproduced in sandbox; fixed in sandbox". Tap Approve. Resolved.
 2. Inject the wedge fault. Devon proposes deleting one pod. Tap Approve. Resolved.
 3. `/trust`. Run `make barrage`. Devon fixes the low-risk faults on its own and reports each one. The app-bug fault is still escalated to a person: Trust doesn't mean careless.
-4. `demo` and `shop` side by side in the fleet view: two Devons, each limited to its own namespace.
+4. `demo` and `shop` side by side in the list of Devons: two Devons, each limited to its own namespace.
 5. Numbers: diagnosis accuracy and time to fix from the eval, and NoTrust vs Trust.
 
 ## Things to update when the features land

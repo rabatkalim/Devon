@@ -178,3 +178,17 @@ class Memory:
             parts.append("## Team rules (from approvers; follow them)\n" +
                          "\n".join(f"- [{r['id']}] {r['text']} ({r['who']})" for r in rules))
         return "\n\n".join(parts), ids
+
+
+def explain(store, inc: dict) -> dict | None:
+    """What Devon's memory put in front of the model for this incident: the lessons recalled, and the team
+    rules as they read then (from the recorded step, because rules can be dropped later). None if nothing was."""
+    step = next((s for s in reversed(store.steps(inc["id"])) if s["kind"] == "memory" and s["name"].startswith("recalled")), None)
+    if not step:
+        return None
+    recalled = (inc.get("diagnosis") or {}).get("recalled") or []
+    by_id = {les["incident_id"]: les for les in Memory(store).lessons()} if recalled else {}
+    lessons = [{k: by_id[n][k] for k in ("incident_id", "workload", "namespace", "outcome", "root_cause", "worked", "failed", "ts")}
+               for n in recalled if n in by_id]
+    rules = re.findall(r"^- \[\d+\] (.+)$", step["detail"].partition("## Team rules")[2], re.M)
+    return {"lessons": lessons, "rules": rules}
