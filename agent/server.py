@@ -94,6 +94,7 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
             "complexity": assessment.get("level"), "complexity_reason": assessment.get("reason"),
             "trust_min_confidence": getattr(settings, "trust_min_confidence", 0.85),
             "escalate_reason": d.get("escalate_reason"), "evidence": (d.get("evidence") or [])[:3],
+            "recalled": d.get("recalled") or [],
             "fix_risk": (inc.get("fix") or {}).get("risk"), "actions": inc.get("actions"),
             "last_step": next(({"kind": s["kind"], "name": s["name"], "ts": s["ts"]}
                                for s in reversed(store.steps(inc["id"]))), None),
