@@ -306,3 +306,27 @@ async def test_a_fix_the_sandbox_never_accepts_is_escalated(make):  # noqa: F811
     inc = await wait_state(store, 1, {"ESCALATED"})
     assert notifier.approvals == [] and host.merged == []  # nobody was asked to approve an unproven fix
     assert "no acceptable fix" in [t for t in store.transitions(1)][-1]["note"]
+
+
+def startup_probe_event(ago: float) -> dict:
+    return {"metadata": {"name": "api-59485497f7-6mnp2.1", "namespace": "s"}, "involvedObject": {"kind": "Pod", "name": "api-59485497f7-6mnp2"},
+            "type": "Warning", "reason": "Unhealthy", "count": 1, "lastTimestamp": iso(ago),
+            "message": 'Readiness probe failed: Get "http://10.244.0.56:8080/healthz": connect: connection refused'}
+
+
+def api_pod(ready_ago: float | None) -> dict:
+    cond = {"type": "Ready", "status": "True" if ready_ago is not None else "False",
+            "lastTransitionTime": iso(ready_ago if ready_ago is not None else 50)}
+    return {"metadata": {"name": "api-59485497f7-6mnp2", "namespace": "s", "labels": {"app": "api"}, "creationTimestamp": iso(50)},
+            "status": {"phase": "Running", "conditions": [cond],
+                       "containerStatuses": [{"name": "api", "ready": ready_ago is not None, "restartCount": 0,
+                                              "state": {"running": {}}}]}}
+
+
+def test_a_startup_probe_failure_does_not_fail_a_fix_once_the_pod_is_ready():
+    # Found in a live run: the fixed copy failed its first readiness probe while starting, and that one
+    # event kept the fix "still failing" for the whole window, so a correct fix was escalated.
+    now = time.time()
+    ev = startup_probe_event(ago=40)
+    assert problems([api_pod(ready_ago=None)], [], [], [ev], "api", now, since=now - 60)   # still failing: live
+    assert problems([api_pod(ready_ago=20)], [], [], [ev], "api", now, since=now - 60) == []
