@@ -138,12 +138,13 @@ def build_tools(kubeconfig: Path, repo: GitRepo, prometheus_url: str, apps_path:
             "unhealthy resources:", *(degraded or ["  none"]),
         ])
 
-    async def runbook_search(query: str) -> str:
+    async def runbook_search(query: str, postmortems: bool = False) -> str:
+        # Postmortems repeat the symptom names many times, so unasked they would outrank the team's runbook.
         await repo.sync()
         words = [w.lower() for w in query.replace(",", " ").split() if len(w) > 2]
         scored = []
         for rel in repo.list_files("runbooks"):
-            if not rel.endswith(".md"):
+            if not rel.endswith(".md") or (rel.startswith("runbooks/postmortems/") and not postmortems):
                 continue
             text = repo.read(rel)
             score = sum(text.lower().count(w) for w in words)
@@ -174,6 +175,6 @@ def build_tools(kubeconfig: Path, repo: GitRepo, prometheus_url: str, apps_path:
         Tool("read_manifest", f"Read a file from the gitops repo under {apps_path}/ or runbooks/.",
              obj({"path": s}, ["path"]), read_manifest),
         Tool("argocd_status", "ArgoCD sync/health status, last operation and recent deploy history.", obj({}), argocd_status),
-        Tool("runbook_search", "Search team runbooks and past postmortems by keywords.",
-             obj({"query": s}, ["query"]), runbook_search),
+        Tool("runbook_search", "Search team runbooks by keywords. Set postmortems=true to include past postmortems.",
+             obj({"query": s, "postmortems": {"type": "boolean"}}, ["query"]), runbook_search),
     ])

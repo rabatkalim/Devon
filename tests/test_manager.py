@@ -7,6 +7,7 @@ import pytest
 
 from agent.config import Settings
 from agent.gate.validate import GateResult
+from agent.llm import prompts
 from agent.manager import IncidentManager
 from agent.signals import Signal
 from agent.store import Store
@@ -25,8 +26,16 @@ class FakeLLM:
     def __init__(self, diag=DIAG, triage=None):
         self.diag, self.triage = diag, triage or {"actionable": True, "severity": "critical", "duplicate_of": None}
         self.feedback, self.fixer_calls = [], 0
+        self.opinion, self.blind_inputs = {}, []  # opinion: what the blind second call says differently
 
     async def json(self, system, user, smart=False, usage=None):
+        if system == prompts.SECOND_OPINION:
+            self.blind_inputs.append(user)
+            if isinstance(self.opinion, Exception):
+                raise self.opinion
+            pod = next((a["target"].split("/")[-1] for a in self.diag.get("actions") or []), None)
+            return {"root_cause": "same", "suspect_commit": self.diag.get("suspect_commit"),
+                    "fix_class": self.diag.get("fix_class"), "stuck_pod": pod, **self.opinion}
         self.fixer_calls += 1
         return dict(FIX)
 
@@ -48,6 +57,7 @@ class FakeRepo:
     async def show(self, sha): return "diff"
     async def restores_previous(self, *a): return True
     async def commit_author(self, sha): return {"name": "Dana", "ts": 1} if sha == "abc1234" else None
+    async def changed_since(self, base, path): return []
     async def commit_branch(self, *a): return "branchsha"
     async def revert(self, sha, msg): return "revertsha"
     async def commit_main(self, *a): return "pmsha"

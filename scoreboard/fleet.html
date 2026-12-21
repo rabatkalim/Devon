@@ -69,6 +69,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const ago = ts => { const m = Math.floor((Date.now() / 1000 - ts) / 60); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : plural(Math.floor(m / 1440), "day") + " ago"; };
+const took = s => s < 90 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`;
 const WORDS = {DETECTED: "Just noticed a problem", TRIAGED: "Finding the cause", INVESTIGATING: "Finding the cause", FIX_PROPOSED: "Fix ready",
   AWAITING_APPROVAL: "Needs your approval", APPLYING: "Rolling out the fix", VERIFYING: "Checking that it worked", ROLLED_BACK: "Undoing the fix",
   RESOLVED: "Fixed", ESCALATED: "Handed to an engineer"};
@@ -83,8 +84,8 @@ function row(d) {
   const what = n && (n.state === "RESOLVED" || n.state === "AWAITING_APPROVAL" ? n.fix_title : n.root_cause) || n?.title;
   const tone = n?.state === "ESCALATED" ? "down" : m;
   const news = n ? `<b>${esc(WORDS[n.state] || n.state)}:</b> ${esc(what)}` : "<b>All healthy.</b> No problems so far.";
-  const facts = [open ? `${open} open now` : "Nothing open", day && (day.total ? `${day.fixed} of ${plural(day.total, "problem")} fixed in 24 hours` : "no problems in 24 hours"),
-    d.mode === "trust" ? "applies simple fixes itself" : "asks before every fix"].filter(Boolean).join(", ");
+  const facts = [open ? `${open} open now` : "Nothing open", day && (day.total ? `${day.fixed} of ${plural(day.total, "problem")} fixed in 24 hours${day.median_fix_s ? `, usually in ${took(day.median_fix_s)}` : ""}` : "no problems in 24 hours"),
+    d.mode === "trust" && "applies simple fixes itself"].filter(Boolean).join(", ");
   return `<li><a class="row" href="${esc(d.path)}" data-key="${esc(d.path)}">${face}<div><h2>${esc(name)}</h2><p class="news ${tone}">${news}</p><p class="day">${esc(facts)}</p></div>
     <div class="side">${n ? `<time>${ago(n.ts)}</time>` : ""}${d.waiting ? `<span class="badge">${d.waiting}<span class="sr"> waiting for your approval</span></span>` : ""}</div></a></li>`;
 }

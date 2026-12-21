@@ -102,7 +102,7 @@ def test_fleet_shows_this_devon_and_peers_and_survives_a_dead_one(monkeypatch):
             if url.endswith("/api/health"):
                 return FakeResp({"name": "devon/shop", "namespaces": ["shop"], "mode": "trust"})
             if url.endswith("/api/overview"):
-                return FakeResp({"total": 4, "fixed": 3, "handed": 0})
+                return FakeResp({"total": 4, "fixed": 3, "handed": 0, "median_fix_s": 240})
             return FakeResp({"incidents": [{"id": 1, "workload": "cart", "state": "VERIFYING"},
                                            {"id": 2, "workload": "cart", "state": "RESOLVED"}],
                              "stats": {"open": 1, "resolved": 1}})
@@ -114,7 +114,7 @@ def test_fleet_shows_this_devon_and_peers_and_survives_a_dead_one(monkeypatch):
     assert shop["name"] == "devon/shop" and shop["url"] == "http://shop:8088"
     assert [i["id"] for i in shop["open"]] == [1]  # finished incidents are not "open"
     assert me["path"] == "/board" and me["news"]["workload"] == "api" and me["day"]["total"] == 1 and me["waiting"] == 0
-    assert shop["path"] == "/d/shop/" and shop["news"]["id"] == 1 and shop["day"] == {"total": 4, "fixed": 3, "handed": 0}
+    assert shop["path"] == "/d/shop/" and shop["news"]["id"] == 1 and shop["day"] == {"total": 4, "fixed": 3, "handed": 0, "median_fix_s": 240}
     assert dead["path"] == "/d/dead/"  # its address doesn't depend on it being up
     assert dead["ok"] is False and "refused" in dead["error"]
 

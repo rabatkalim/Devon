@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS incidents (
   pr_url TEXT, pr_number INTEGER, merge_sha TEXT,
   approver TEXT, reject_reason TEXT, outcome TEXT,
   attempts INTEGER DEFAULT 0, tokens INTEGER DEFAULT 0, llm_ms INTEGER DEFAULT 0, llm_calls INTEGER DEFAULT 0,
-  mode TEXT DEFAULT 'notrust', trust_reason TEXT, actions TEXT, cleared REAL
+  mode TEXT DEFAULT 'notrust', trust_reason TEXT, actions TEXT, cleared REAL,
+  second_opinion TEXT
 );
 CREATE TABLE IF NOT EXISTS transitions (
   incident_id INTEGER, from_state TEXT, to_state TEXT, ts REAL, note TEXT);
@@ -34,9 +35,11 @@ CREATE TABLE IF NOT EXISTS signals (
 CREATE TABLE IF NOT EXISTS steps (
   incident_id INTEGER, ts REAL, kind TEXT, name TEXT, detail TEXT);
 CREATE INDEX IF NOT EXISTS idx_inc_key ON incidents(key, state);
+CREATE INDEX IF NOT EXISTS idx_sig_inc ON signals(incident_id);
+CREATE INDEX IF NOT EXISTS idx_tr_inc ON transitions(incident_id);
 """
 
-JSON_COLS = {"triage", "diagnosis", "fix", "gate", "actions"}
+JSON_COLS = {"triage", "diagnosis", "fix", "gate", "actions", "second_opinion"}
 
 
 class Result:
@@ -68,7 +71,7 @@ class Store:
             self._db.executescript(SCHEMA)
             # Databases created before these columns existed.
             for col in ("llm_calls INTEGER DEFAULT 0", "mode TEXT DEFAULT 'notrust'", "trust_reason TEXT",
-                        "actions TEXT", "cleared REAL"):
+                        "actions TEXT", "cleared REAL", "second_opinion TEXT"):
                 try:
                     self._db.execute(f"ALTER TABLE incidents ADD COLUMN {col}")
                 except sqlite3.OperationalError:

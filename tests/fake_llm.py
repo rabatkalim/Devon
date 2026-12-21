@@ -137,6 +137,9 @@ async def completions(req: Request):
     system, user = msgs[0]["content"], next((m["content"] for m in msgs if m["role"] == "user"), "")
     if system.startswith("You are an expert Kubernetes SRE handling an incident"):
         return _reply(json.dumps(investigate_and_fix(user)))
+    if system.startswith("You are diagnosing one Kubernetes incident"):  # Trust mode's blind second opinion
+        d = investigate_and_fix(user)
+        return _reply(json.dumps({**{k: d[k] for k in ("root_cause", "suspect_commit", "fix_class")}, "stuck_pod": None}))
     if system.startswith("You are the triage step"):
         return _reply(json.dumps(triage(user)))
     if system.startswith("You are an expert Kubernetes SRE"):

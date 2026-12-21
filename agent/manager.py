@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from agent.actions import Actor, action_scope, check as check_actions, describe
 from agent.ask import ask
 from agent.complexity import Assessment, confidence, describe_assessment, describe_scores, manifest_assessment
+from agent import second_opinion
 from agent.config import Settings
 from agent.evidence import COMMIT_LOOKBACK_S, collect as collect_evidence
 from agent.gate.validate import Gate
@@ -323,9 +324,9 @@ class IncidentManager:
 
         feedback = ""
         for attempt in range(1, self.s.max_fix_attempts + 1):
-            self.store.update(iid, attempts=attempt)
+            self.store.update(iid, attempts=attempt, second_opinion=None)
             # One model call: triage verdict + diagnosis + first fix proposal.
-            diagnosis, old_files, base = await self._investigate(iid, feedback, usage)
+            diagnosis, old_files, base, pack = await self._investigate(iid, feedback, usage)
             dup = incident_id(diagnosis.get("duplicate_of"))
             if dup and dup != iid and self._parent_active(self.store.get(dup)):
                 await self._to(iid, "DROPPED", f"downstream symptom of incident #{dup}")
@@ -343,7 +344,7 @@ class IncidentManager:
             low_confidence = diagnosis["confidence"] < self.s.min_confidence
             if proposed and no_manifest_fix and not diagnosis.get("escalate_reason") and not low_confidence:
                 # Runtime-state problem: nothing to change in git, so no PR.
-                feedback = await self._action_fix(iid, diagnosis, proposed)
+                feedback = await self._action_fix(iid, diagnosis, proposed, pack, usage)
                 if feedback is None:
                     return
                 continue
@@ -371,6 +372,15 @@ class IncidentManager:
                 feedback = self._gate_feedback(gate)
                 continue
 
+            def trust_check() -> str | None:
+                auto = self.store.auto_applied_since(time.time() - 3600, AUTO_APPROVER)
+                return approval_reason(self.s, self.mode, self.store.get(iid), diagnosis, fix, gate, auto)
+            # Only a "simple" fix passes trust_check; every other level already needs a human. Asked before
+            # the PR exists, so nobody closes or merges it while the call runs.
+            why = None
+            if self.store.get(iid)["mode"] == "trust" and trust_check() is None:
+                why = await self._second_opinion(iid, diagnosis, pack, usage)
+
             branch = f"devon/incident-{iid}-{attempt}"
             message = f"{fix['title']}\n\nIncident #{iid}: {diagnosis.get('root_cause', '')}"
             head_sha = await self.repo.commit_branch(branch, fix["new_files"], message, base)
@@ -378,8 +388,8 @@ class IncidentManager:
             self.store.update(iid, pr_number=number, pr_url=url)
             inc = self.store.get(iid)
             if inc["mode"] == "trust":
-                auto = self.store.auto_applied_since(time.time() - 3600, AUTO_APPROVER)
-                why = approval_reason(self.s, self.mode, inc, diagnosis, fix, gate, auto)
+                # Time has passed since the gate ran: the manifests, the mode or the hourly count may have changed.
+                why = why or trust_check() or await self._manifests_moved(base, fix["new_files"]) or trust_check()
                 self.store.update(iid, trust_reason=why)
                 if why is None:
                     # No await before APPLYING is recorded, so parallel incidents can't exceed the hourly limit.
@@ -429,7 +439,7 @@ class IncidentManager:
             lines.append(f"- [{s['source']}] {s['symptom']}: {s['summary']} | {' / '.join(s['evidence'][:2])}")
         return "\n".join(lines[-limit:])
 
-    async def _investigate(self, iid: int, feedback: str, usage: Usage) -> tuple[dict, dict[str, str], str]:
+    async def _investigate(self, iid: int, feedback: str, usage: Usage) -> tuple[dict, dict[str, str], str, str]:
         """Collect the evidence pack (no LLM), then one model call for triage + diagnosis + fix."""
         inc = await self._to(iid, "INVESTIGATING", "", notify=False)
         await self.notifier.update(inc, "collecting evidence and investigating…")
@@ -441,6 +451,7 @@ class IncidentManager:
         others = [o for o in self.store.open_incidents() if o["id"] != iid]
         pack, old_files = await collect_evidence(inc, self.tools, self.kube, self.repo, self.s.gitops_apps_path,
                                                  self._signal_digest(iid), others, on_step)
+        user = pack  # `pack` stays pure evidence: the blind second opinion must not see Devon's earlier answers
         symptoms = {s["symptom"] for s in self.store.signals(iid)}
         recalled: list[int] = []
         try:
@@ -449,13 +460,13 @@ class IncidentManager:
             memory = ""
             log.warning("#%d: memory recall failed: %s", iid, e)
         if memory:
-            pack += "\n\n" + memory
+            user += "\n\n" + memory
             self.store.add_step(iid, "memory", "recalled " + (", ".join(f"#{i}" for i in recalled) or "team rules"), memory[:2000])
         if feedback:
-            pack += f"\n\n## IMPORTANT, from the previous attempt\n{feedback}"
-        self.store.add_step(iid, "evidence", "pack", f"{len(pack)} chars, {len(old_files)} manifest files")
+            user += f"\n\n## IMPORTANT, from the previous attempt\n{feedback}"
+        self.store.add_step(iid, "evidence", "pack", f"{len(user)} chars, {len(old_files)} manifest files")
         prompt = prompts.INVESTIGATE_AND_FIX_ACTIONS if self.s.actions_enabled else prompts.INVESTIGATE_AND_FIX
-        result = await self.llm.run_tools(prompt, pack, self.tools, self.s.max_tool_calls, usage, on_step)
+        result = await self.llm.run_tools(prompt, user, self.tools, self.s.max_tool_calls, usage, on_step)
         triage = {k: result.get(k) for k in ("actionable", "duplicate_of", "severity")}
         diagnosis = {k: v for k, v in result.items() if k != "fix"}
         diagnosis["confidence"] = confidence(result.get("confidence"))
@@ -466,7 +477,28 @@ class IncidentManager:
         self.store.update(iid, triage=triage, severity=result.get("severity") or inc["severity"],
                           diagnosis={k: v for k, v in diagnosis.items() if k != "proposed_fix"})
         self.store.add_step(iid, "diagnosis", "investigate+fix", json.dumps(result)[:4000])
-        return diagnosis, old_files, base
+        return diagnosis, old_files, base, pack
+
+    async def _manifests_moved(self, base: str, files: dict[str, str]) -> str | None:
+        """Why the gate's result may no longer hold: someone changed this workload's manifests (or a
+        kustomization) after the revision the fix was built on. Other workloads don't matter."""
+        try:
+            changed = await self.repo.changed_since(base, self.s.gitops_apps_path)
+        except Exception as e:
+            return f"could not check whether the manifests changed ({type(e).__name__})"
+        dirs = {p.rpartition("/")[0] for p in files}
+        moved = [p for p in changed if p.rpartition("/")[0] in dirs or p.endswith(("kustomization.yaml", "kustomization.yml"))]
+        return f"the manifests changed while Devon was working on the fix ({', '.join(moved[:3])})" if moved else None
+
+    async def _second_opinion(self, iid: int, diagnosis: dict, pack: str, usage: Usage,
+                              steps: list[dict] | None = None) -> str | None:
+        """Why the blind second opinion doesn't back this fix, or None if it does (or is switched off)."""
+        if not self.s.trust_second_opinion:
+            return None
+        opinion = await second_opinion.ask(self.llm, pack, diagnosis, usage, steps)
+        self.store.update(iid, second_opinion=opinion)
+        self.store.add_step(iid, "second_opinion", opinion["result"], json.dumps(opinion)[:2000])
+        return opinion["reason"]
 
     async def _propose_fix(self, iid: int, diagnosis: dict, old_files: dict[str, str],
                            usage: Usage, base: str) -> tuple[dict | None, dict]:
@@ -587,7 +619,7 @@ class IncidentManager:
             if outcome.startswith("FAILED"):
                 raise Escalate(f"cluster action failed: {describe(st)}: {outcome[8:]}. Deletions already made are not undone.")
 
-    async def _action_fix(self, iid: int, diagnosis: dict, proposed: list) -> str | None:
+    async def _action_fix(self, iid: int, diagnosis: dict, proposed: list, pack: str, usage: Usage) -> str | None:
         """Fix by cluster actions alone. Returns feedback for another investigation, or None when the
         incident is finished (resolved; anything else raises Escalate)."""
         inc = self.store.get(iid)
@@ -609,8 +641,22 @@ class IncidentManager:
 
         inc, auto = self.store.get(iid), False
         if inc["mode"] == "trust":
-            count = self.store.auto_applied_since(time.time() - 3600, AUTO_APPROVER)
-            why = action_approval_reason(self.s, self.mode, inc, diagnosis, count)
+            def trust_check() -> str | None:
+                count = self.store.auto_applied_since(time.time() - 3600, AUTO_APPROVER)
+                return action_approval_reason(self.s, self.mode, self.store.get(iid), diagnosis, count)
+            why = trust_check()
+            if why is None and self.s.trust_second_opinion:
+                why = await self._second_opinion(iid, diagnosis, pack, usage, steps)
+                # The cluster may have changed during the call, whatever the answer was.
+                fresh, problems, now = await self._plan_actions(inc, proposed)
+                if problems or [s["uid"] for s in fresh] != [s["uid"] for s in steps]:
+                    gone = "; ".join(problems) or "the target was replaced"
+                    await self._to(iid, "INVESTIGATING", f"proposed action no longer applies: {gone}"[:500])
+                    return f"The cluster changed before the cluster action ({what}) ran: {gone}"[:1500]
+                if now.level != "simple":
+                    fix["assessment"] = asdict(now)
+                    self.store.update(iid, fix=fix)
+                why = why or trust_check()
             self.store.update(iid, trust_reason=why)
             auto = why is None
         who = AUTO_APPROVER
@@ -690,7 +736,7 @@ class IncidentManager:
         inc = await self._to(iid, "APPLYING", f"{note}merging PR #{number}")
         if inc["approver"] == AUTO_APPROVER:
             try:  # the PR is the audit trail; say no human approved it
-                await self.githost.comment(number, "Applied automatically by Devon in Trust mode, without human approval.")
+                await self.githost.comment(number, "Applied automatically by Devon in Trust mode, without human approval." + self._agreed(inc))
             except Exception as e:
                 log.warning("#%d: could not comment on PR #%d: %s", iid, number, e)
         sha = await self.githost.merge_pr(number, f"{fix['title']} (#{number})", head_sha)
@@ -715,6 +761,10 @@ class IncidentManager:
             note = f"automatic revert FAILED ({e}); revert {sha[:8]} manually"
         raise Escalate(f"{note}. {detail}")
 
+    @staticmethod
+    def _agreed(inc: dict, text: str = " A blind second opinion agreed with the diagnosis.") -> str:
+        return text if (inc.get("second_opinion") or {}).get("result") == "agreed" else ""
+
     def postmortem_markdown(self, iid: int) -> str:
         """Built from the incident record; no model call needed."""
         inc = self.store.get(iid)
@@ -727,7 +777,7 @@ class IncidentManager:
         evidence = "\n".join(f"- {e}" for e in d.get("evidence") or []) or "- n/a"
         took = int((inc["resolved"] or time.time()) - inc["created"])
         if inc.get("approver") == AUTO_APPROVER:
-            approval = "applied automatically in Trust mode, without human approval"
+            approval = "applied automatically in Trust mode, without human approval" + self._agreed(inc, ", after a blind second opinion agreed")
         else:
             approval = f"approved by {inc.get('approver') or 'n/a'}"
             if inc.get("mode") == "trust" and inc.get("trust_reason"):
