@@ -247,6 +247,9 @@ Every proposed fix runs these checks in order. Any failure means no PR; the fail
 | 4 | Dry run | `kubectl apply --server-side --dry-run=server` with the `devon-gate` identity |
 | 5 | Policy | `kyverno` CLI with `infra/policies/` (no `latest` tags, no privileged pods, memory limits required), or built-in equivalents |
 | 6 | Blast radius | Which objects change and which pods will restart; shown on the approval card |
+| 7 | Simulation | `SIMULATE=true` only (`agent/simulate.py`): the current and the fixed manifests run side by side in `devon-sim-<incident>-<n>-main` / `-fix`. **reproduced** = the workload breaks in `-main`; **fixed** = it rolls out in `-fix` and stays clean for `SIM_HEALTHY_S`. Not reproduced goes back to the investigation (the diagnosis is in doubt); reproduced but not fixed goes back to FIXER. PVC fixes are "not simulated". Off: shown as skipped |
+
+Fix paths must be plain relative paths (no `..`), checked before anything is written. A kustomization in `apps/network/` may only add local files that the same fix creates, and on the rendered output a fix may only create or delete NetworkPolicies (plus a generator-renamed ConfigMap).
 
 Extra limits outside the gate: confidence below `MIN_CONFIDENCE` (0.7) escalates instead of proposing a fix, and the agent opens at most `MAX_PRS_PER_HOUR` (5) PRs.
 
@@ -282,8 +285,12 @@ flowchart TB
 | The agent (GitHub token) | Push `devon/incident-*` branches, open/merge/close PRs, push reverts of its own merges and postmortems under `runbooks/` to `main` | Merge without an approval in Telegram or on the web page |
 | ArgoCD | Read `devon-gitops`, apply `apps/` to `demo` (prune + self-heal) | Sync `runbooks/` (outside its path) |
 | Approvers | Approve, reject with a reason, ask for an explanation | When `TELEGRAM_APPROVERS` is empty, anyone in the chat can |
+| `devon-actor` (Kubernetes) | Delete pods and Jobs in the watched namespace, for the fixed cluster actions in `agent/actions.py` | Delete PVCs or anything else; it is off unless `ACTIONS_ENABLED=true` |
+| `devon-sim` (Kubernetes) | Create and delete `devon-sim-*` namespaces labelled `devon.dev/sim=true` and write workloads inside them | Write anywhere else: a ValidatingAdmissionPolicy (`infra/rbac/sim.yaml`, `failurePolicy: Fail`) denies it, and the agent checks with a dry run before each simulation that it does |
 
-The scoreboard's approve and reject buttons have **no authentication**. That's fine on a laptop; put the page behind auth anywhere else.
+**In the cluster, one Devon per namespace** (`deploy/devon`, `./run.sh --in-cluster`): each release in `devon-system` gets `devon-<ns>-agent`, `-gate` and optionally `-actor` service accounts with **Roles in its own namespace only**, plus get/list/watch on its own ArgoCD Application (`resourceNames`). No ClusterRole. With `NAMESPACE_SCOPED=true` the agent doesn't watch nodes, ignores node alerts, and its model tools refuse other namespaces. Alertmanager routes each namespace's alerts to its Devon; `/fleet` shows all of them.
+
+The scoreboard's write endpoints need `API_TOKEN` and the alert webhook needs `WEBHOOK_TOKEN`, when set. Both are empty by default; set them before the page is reachable from other machines.
 
 ---
 
@@ -301,7 +308,13 @@ The scoreboard's approve and reject buttons have **no authentication**. That's f
 | The fix didn't help | Pushes a revert of its merge commit, then escalates |
 | The LLM is unreachable or rate-limited | Backs off on `retry-after`; if it still fails, escalates "LLM unavailable" |
 | The agent crashes mid-incident | Records the error and escalates; on restart, open incidents are dropped and re-detected |
-| The agent itself goes silent | Watchdog heartbeat age on `/api/health` and the scoreboard |
+| The agent itself goes silent | Watchdog heartbeat age on `/api/health` and the scoreboard; each watch stream has its own heartbeat and a client-side timeout |
+| The LLM or the agent fails an incident | Escalates, but marks it as Devon's failure: the same problem is investigated again after 2 min instead of staying muted |
+| An incident is escalated or dropped with a PR still open | Closes the PR, so nobody merges an unapproved, unverified fix by hand |
+| A revert conflicts | Reports the failure and leaves the gitops clone usable (abort + reset) |
+| Another commit lands before ArgoCD syncs the fix | Counts the sync if the synced revision contains the fix |
+| A kubeconfig token is about to expire | Warns at startup; `/api/health` shows the hours left |
+| The sandbox can't prove a fix | Never asks anyone to approve it; escalates after the attempts run out |
 
 ---
 
