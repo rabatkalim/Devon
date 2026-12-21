@@ -47,6 +47,24 @@ def ensure_kubeconfig(path: Path, token_dir: Path | None, namespace: str) -> Pat
     return kubeconfig_from_token(Path(token_dir), path, namespace)
 
 
+def token_hours_left(kubeconfig: Path) -> float | None:
+    """Hours until the service-account token in a kubeconfig expires, or None if it can't be told
+    (no file, no token, a token without an expiry). Tokens from `make kubeconfigs` last 7 days, and an
+    expired one makes every read fail with 401, which otherwise only shows up as log warnings."""
+    import base64
+    import json
+    import time
+    try:
+        doc = yaml.safe_load(Path(kubeconfig).read_text())
+        user = doc["users"][0]["user"]
+        token = user.get("token") or (Path(user["tokenFile"]).read_text().strip() if user.get("tokenFile") else "")
+        payload = token.split(".")[1]
+        exp = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["exp"]
+    except Exception:
+        return None
+    return (float(exp) - time.time()) / 3600
+
+
 class Kube:
     def __init__(self, kubeconfig: Path, namespace_scoped: bool = False):
         self.kubeconfig = Path(kubeconfig)

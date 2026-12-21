@@ -34,9 +34,12 @@ def relevant_problems(signals, live_pods: set[str], settled: float) -> list[str]
 
 class Verifier:
     def __init__(self, kube: Kube, store: Store, namespaces: list[str], argocd_ns: str, argocd_app: str,
-                 alertmanager_url: str, poll_s: int = 10):
+                 alertmanager_url: str, poll_s: int = 10, is_ancestor=None):
         self.kube, self.store, self.namespaces = kube, store, namespaces
         self.argocd_ns, self.argocd_app, self.am, self.poll_s = argocd_ns, argocd_app, alertmanager_url, poll_s
+        # async (sha, descendant) -> bool, from the gitops repo. Lets a sync of a *later* commit count:
+        # another incident's postmortem or fix often lands on main before ArgoCD syncs this one.
+        self.is_ancestor = is_ancestor
 
     async def wait_synced(self, sha: str, timeout: int) -> tuple[bool, str]:
         deadline = time.time() + timeout
@@ -51,8 +54,11 @@ class Verifier:
                 last = f"sync={st.get('sync', {}).get('status')} revision={rev[:8]} op={op.get('phase')}"
                 # Live state matches the fix commit. (An operation may still be retrying an
                 # older revision; that doesn't matter once the desired state is in sync.)
-                if rev.startswith(sha[:12]) and (st.get("sync") or {}).get("status") == "Synced":
+                synced = (st.get("sync") or {}).get("status") == "Synced"
+                if synced and rev.startswith(sha[:12]):
                     return True, last
+                if synced and rev and self.is_ancestor and await self.is_ancestor(sha, rev):
+                    return True, f"{last} (contains {sha[:8]})"
                 if op_rev.startswith(sha[:12]) and op.get("phase") in ("Failed", "Error"):
                     return False, f"ArgoCD sync failed: {op.get('message', '')[:300]}"
             except ApiException as e:

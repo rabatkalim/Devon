@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from agent.detect import alert_signals
+from agent.kube import token_hours_left
 from agent.store import TERMINAL
 
 log = logging.getLogger("devon.server")
@@ -136,6 +137,9 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
             "namespace_scoped": bool(getattr(settings, "namespace_scoped", False)),
             "mode": getattr(manager, "mode", None) or getattr(settings, "devon_mode", "notrust"),
             "actions_enabled": bool(getattr(settings, "actions_enabled", False)),
+            "token_hours_left": {name: (round(h, 1) if (h := token_hours_left(path)) is not None else None)
+                                 for name, path in (("devon-agent", getattr(settings, "kubeconfig_read", None)),
+                                                    ("devon-gate", getattr(settings, "kubeconfig_gate", None))) if path},
         }
 
     def fleet_entry(url: str, health: dict, data: dict) -> dict:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import re
+import shutil
 from pathlib import Path
 
 SHA_RE = re.compile(r"^[0-9a-f]{4,40}$")
@@ -48,10 +49,29 @@ class GitRepo:
             # An existing clone may point at an old repo; follow the configured one.
             await self.git("remote", "set-url", "origin", self.url)
             await self.git("fetch", "-q", "origin", self.branch)
+            await self._unwedge()
             await self.git("checkout", "-q", "-B", self.branch, f"origin/{self.branch}")
             await self.git("reset", "-q", "--hard", f"origin/{self.branch}")
             await self.git("clean", "-qfd")
             return (await self.git("rev-parse", "HEAD")).strip()
+
+    async def _unwedge(self) -> None:
+        """Leave any half-finished revert/merge (e.g. after a conflict or a crash mid-operation).
+        Without this, every later checkout fails and Devon loses git until someone cleans the clone."""
+        for args in (("revert", "--abort"), ("cherry-pick", "--abort"), ("merge", "--abort")):
+            await self.git(*args, check=False)
+        await self.git("reset", "-q", "--hard", check=False)
+
+    async def is_ancestor(self, sha: str, descendant: str) -> bool:
+        """True if `sha` is part of `descendant`'s history (fetching first, so new commits are known)."""
+        if not (SHA_RE.match(sha) and SHA_RE.match(descendant)):
+            return False
+        async with self.lock:
+            await self.git("fetch", "-q", "origin", self.branch, check=False)
+            proc = await asyncio.create_subprocess_exec("git", "merge-base", "--is-ancestor", sha, descendant,
+                                                        cwd=str(self.dir), stdout=asyncio.subprocess.DEVNULL,
+                                                        stderr=asyncio.subprocess.DEVNULL)
+            return await proc.wait() == 0
 
     # --- read operations (used by investigator tools) ----------------------
     async def log(self, path: str = "", n: int = 10) -> str:
@@ -83,33 +103,53 @@ class GitRepo:
 
     # --- write operations (only used after validation / approval) ----------
     async def commit_branch(self, branch: str, files: dict[str, str], message: str) -> str:
-        """Create `branch` from origin/main with `files` written, push it. Returns sha."""
+        """Create `branch` from origin/main with `files` written, push it. Returns sha.
+
+        Done in a separate worktree: the main checkout stays on main, so another incident reading
+        manifests (evidence, gate) at the same time never sees this branch's unmerged change."""
+        if not re.fullmatch(r"[A-Za-z0-9._/\-]+", branch) or ".." in branch:
+            raise GitError(f"invalid branch name {branch!r}")
         async with self.lock:
             await self.git("fetch", "-q", "origin", self.branch)
-            await self.git("checkout", "-q", "-B", branch, f"origin/{self.branch}")
+            wt = self.dir.parent / f".wt-{branch.replace('/', '-')}"
+            await self.git("worktree", "prune", check=False)
+            if wt.exists():
+                shutil.rmtree(wt)
+            await self.git("worktree", "add", "-q", "-f", "-B", branch, str(wt), f"origin/{self.branch}")
             try:
                 for rel, content in files.items():
-                    p = self._safe(rel)
+                    self._safe(rel)  # same path rules as the main checkout
+                    p = (wt / rel).resolve()
+                    if not p.is_relative_to(wt.resolve()):
+                        raise GitError("path escapes repo")
                     p.parent.mkdir(parents=True, exist_ok=True)
                     p.write_text(content)
-                await self.git("add", "-A")
-                await self.git("commit", "-q", "-m", message)
-                sha = (await self.git("rev-parse", "HEAD")).strip()
-                await self.git("push", "-q", "-f", "origin", f"{branch}:{branch}")
+                await self.git("add", "-A", cwd=wt)
+                await self.git("commit", "-q", "-m", message, cwd=wt)
+                sha = (await self.git("rev-parse", "HEAD", cwd=wt)).strip()
+                await self.git("push", "-q", "-f", "origin", f"{branch}:{branch}", cwd=wt)
                 return sha
             finally:
-                await self.git("checkout", "-q", "-B", self.branch, f"origin/{self.branch}", check=False)
-                await self.git("reset", "-q", "--hard", f"origin/{self.branch}", check=False)
+                await self.git("worktree", "remove", "--force", str(wt), check=False)
+                if wt.exists():
+                    shutil.rmtree(wt, ignore_errors=True)
 
     async def revert(self, sha: str, message: str) -> str:
         if not SHA_RE.match(sha):
             raise GitError("invalid sha")
         async with self.lock:
             await self.git("fetch", "-q", "origin", self.branch)
+            await self._unwedge()
             await self.git("checkout", "-q", "-B", self.branch, f"origin/{self.branch}")
-            await self.git("revert", "--no-edit", sha)
-            await self.git("commit", "--amend", "-q", "-m", message)
-            await self.git("push", "-q", "origin", f"{self.branch}:{self.branch}")
+            try:
+                await self.git("revert", "--no-edit", sha)
+                await self.git("commit", "--amend", "-q", "-m", message)
+                await self.git("push", "-q", "origin", f"{self.branch}:{self.branch}")
+            except GitError:
+                # e.g. a later commit touched the same lines: leave the clone usable, report the failure.
+                await self._unwedge()
+                await self.git("checkout", "-q", "-B", self.branch, f"origin/{self.branch}", check=False)
+                raise
             return (await self.git("rev-parse", "HEAD")).strip()
 
     async def commit_main(self, files: dict[str, str], message: str) -> str:

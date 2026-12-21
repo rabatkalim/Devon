@@ -30,6 +30,7 @@ log = logging.getLogger("devon.manager")
 APPROVAL_TIMEOUT_S = 1800
 ESCALATED_QUIET_S = 300  # an escalated problem that keeps signalling stays with its incident
 SIGNAL_DEDUP_S = 60
+ERROR_RETRY_S = 120  # after an escalation caused by Devon itself (model down, crash), try again after this
 
 
 def sim_check(gate: dict | None) -> dict | None:
@@ -56,6 +57,8 @@ class IncidentManager:
         self.tasks: dict[int, asyncio.Task] = {}
         self.decisions: dict[int, asyncio.Future] = {}
         self._seen: dict[tuple, float] = {}
+        self._closed_prs: set[int] = set()
+        self._stale_prs: list[tuple[int, int]] = []
         self._lock = asyncio.Lock()
 
     # ------------------------------------------------------------------ intake
@@ -68,7 +71,7 @@ class IncidentManager:
             inc = self.store.open_for_key(sig.key)
             if inc is None:
                 last = self.store.last_closed_for_key(sig.key)
-                if last and last["state"] == "ESCALATED" and self._still_noisy(last["id"], sig.symptom):
+                if last and last["state"] == "ESCALATED" and self._muted_by(last, sig.symptom):
                     self._attach(last["id"], sig)  # same ongoing problem; a human owns it now
                     return
                 if self._open_parent(last):
@@ -84,6 +87,14 @@ class IncidentManager:
                 self._attach(inc["id"], sig)
                 if SEVERITY_ORDER.get(sig.severity, 0) > SEVERITY_ORDER.get(inc["severity"] or "", 0):
                     self.store.update(inc["id"], severity=sig.severity)
+
+    def _muted_by(self, last: dict, symptom: str) -> bool:
+        """Does an escalated incident absorb this signal? One a human owns does while it keeps signalling.
+        One that failed for Devon's own reasons (model down, agent error) only briefly, so the problem is
+        investigated again instead of being muted until a restart."""
+        if last.get("outcome") == "error":
+            return time.time() - (last.get("resolved") or 0) < ERROR_RETRY_S
+        return self._still_noisy(last["id"], symptom)
 
     def _still_noisy(self, iid: int, symptom: str | None = None) -> bool:
         """True while the escalated problem keeps signalling. With `symptom`, only if that symptom is
@@ -110,18 +121,46 @@ class IncidentManager:
         return parent if self._parent_active(parent) else None
 
     def _attach(self, iid: int, sig: Signal) -> None:
-        k = (iid, sig.source, sig.symptom, sig.summary)
+        # Not keyed on the summary: it carries counters ("failing (5x)", "Pending for 63s") that change
+        # on every emission, which defeated the dedup and grew the table and this dict without bound.
+        k = (iid, sig.source, sig.symptom)
         now = time.time()
         if now - self._seen.get(k, 0) < SIGNAL_DEDUP_S:
             return
         self._seen[k] = now
+        if len(self._seen) > 2000:
+            self._seen = {key: ts for key, ts in self._seen.items() if now - ts < SIGNAL_DEDUP_S}
         self.store.add_signal(iid, sig)
 
     def recover_after_restart(self) -> None:
+        self._stale_prs: list[tuple[int, int]] = []
         for inc in self.store.open_incidents():
             # Closed as DROPPED, not ESCALATED: an escalation mutes later signals for the
             # workload, and a restart must not hide problems that are still happening.
-            self.store.transition(inc["id"], "DROPPED", "agent restarted; re-detected if still failing")
+            note = "agent restarted; re-detected if still failing"
+            if inc.get("merge_sha"):
+                note += f". Fix {inc['merge_sha'][:8]} was merged but not verified: check it, revert by hand if needed"
+            elif inc.get("pr_number"):
+                self._stale_prs.append((inc["id"], inc["pr_number"]))
+                note += f". PR #{inc['pr_number']} closed: approving it now would merge an unverified fix"
+            self.store.transition(inc["id"], "DROPPED", note)
+
+    async def close_stale_prs(self) -> None:
+        """PRs whose incidents were dropped by a restart. Left open, someone could merge one by hand,
+        unverified, and re-detection would open a duplicate."""
+        for iid, number in getattr(self, "_stale_prs", []):
+            await self._close_pr(iid, number, "Closed by Devon: the agent restarted before this fix was approved. "
+                                              "If the problem is still there, Devon opens a new PR.")
+        self._stale_prs = []
+
+    async def _close_pr(self, iid: int, number: int, why: str) -> None:
+        if number in self._closed_prs:
+            return
+        try:
+            await self.githost.close_pr(number, why)
+            self._closed_prs.add(number)
+        except Exception as e:
+            log.warning("#%d: could not close PR #%d: %s", iid, number, e)
 
     # ------------------------------------------------------------- approvals
     async def approve(self, iid: int, who: str) -> str:
@@ -165,16 +204,25 @@ class IncidentManager:
         try:
             await self._pipeline(iid, usage)
         except Escalate as e:
-            await self._to(iid, "ESCALATED", str(e))
+            await self._escalate(iid, str(e))
         except LLMError as e:
-            await self._to(iid, "ESCALATED", f"LLM unavailable: {e}")
+            self.store.update(iid, outcome="error")  # Devon's failure, not the problem's: retried later
+            await self._escalate(iid, f"LLM unavailable: {e}")
         except Exception as e:
             log.exception("incident #%d crashed", iid)
-            await self._to(iid, "ESCALATED", f"agent error: {type(e).__name__}: {e}")
+            self.store.update(iid, outcome="error")
+            await self._escalate(iid, f"agent error: {type(e).__name__}: {e}")
         finally:
             self.store.add_usage(iid, usage.tokens, usage.ms, usage.calls)
             self.decisions.pop(iid, None)
             self.tasks.pop(iid, None)
+
+    async def _escalate(self, iid: int, note: str) -> None:
+        inc = self.store.get(iid)
+        # An open PR for a fix nobody approved must not stay mergeable after Devon hands the incident over.
+        if inc and inc.get("pr_number") and not inc.get("merge_sha"):
+            await self._close_pr(iid, inc["pr_number"], f"Closed by Devon: incident #{iid} was escalated: {note[:500]}")
+        await self._to(iid, "ESCALATED", note)
 
     async def _pipeline(self, iid: int, usage: Usage) -> None:
         await asyncio.sleep(self.s.debounce_s)
@@ -266,7 +314,7 @@ class IncidentManager:
                 raise Escalate(f"no decision on PR #{number} within {APPROVAL_TIMEOUT_S // 60} min")
             if decision == "reject":
                 self.store.update(iid, approver=who, reject_reason=reason)
-                await self.githost.close_pr(number, f"Rejected by {who}: {reason}")
+                await self._close_pr(iid, number, f"Rejected by {who}: {reason}")
                 feedback = f"A human rejected the previous fix ({fix['title']}). Their reason: {reason}"
                 await self._to(iid, "INVESTIGATING", f"rejected by {who}: {reason}")
                 continue
@@ -281,7 +329,11 @@ class IncidentManager:
             return True
         current = await asyncio.to_thread(scan, self.kube, [inc["namespace"]] if inc["namespace"] else self.s.watch_namespaces,
                                           self.s.argocd_namespace, self.s.argocd_app, inc["workload"])
-        return bool(current)
+        # Events count as "still happening" only if they happened since the debounce started. The
+        # detectors keep events for 180s, so a probe that failed once during a normal rollout would
+        # otherwise turn into an investigation and a needless PR.
+        fresh_since = time.time() - self.s.debounce_s - 15
+        return any(not s.obj or s.ts >= fresh_since for s in current)
 
     def _signal_digest(self, iid: int, limit: int = 15) -> str:
         sigs = self.store.signals(iid)
@@ -573,8 +625,17 @@ class IncidentManager:
                 f"## Fix\n{fix.get('title', 'n/a')} ({inc.get('pr_url') or 'no PR'}), {approval}{merged}. "
                 f"{fix.get('summary', '')}\n\n{actions}"
                 f"## Detection\nDetectors: {detectors}. First signals: {first}\n\n"
-                f"## Prevention\n- Review changes of class `{d.get('fix_class', 'n/a')}` carefully; this one passed review and broke {inc['workload']}.\n"
-                f"- Consider a policy or CI check that would have caught it before merge.\n")
+                f"## Prevention\n{self._prevention(inc, d)}")
+
+    @staticmethod
+    def _prevention(inc: dict, d: dict) -> str:
+        if not inc.get("pr_url") and (inc.get("actions") or {}).get("results"):
+            # Fixed by a cluster action: runtime state went bad, no commit was involved.
+            return (f"- No change in git caused this: {inc['workload']} got into a bad runtime state. If it recurs, "
+                    "look for the trigger (memory pressure, a dependency outage, a stuck connection) and consider a "
+                    "readiness or liveness probe that would catch it.\n")
+        return (f"- Review changes of class `{d.get('fix_class', 'n/a')}` carefully; this one passed review and broke {inc['workload']}.\n"
+                "- Consider a policy or CI check that would have caught it before merge.\n")
 
     async def _postmortem(self, iid: int) -> None:
         inc = self.store.get(iid)
