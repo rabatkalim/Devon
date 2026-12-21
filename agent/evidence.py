@@ -62,6 +62,17 @@ def candidate_files(repo, apps_path: str, workload: str) -> list[str]:
     return files[:10]
 
 
+def _trouble(pod: dict) -> tuple:
+    """How much a pod looks like the broken one, for picking whose events and logs to read. Restarts
+    alone miss a wedged pod: it never restarts, so on a tie a healthy sibling used to be picked."""
+    st = pod.get("status") or {}
+    cs = st.get("containerStatuses") or []
+    waiting = any((c.get("state") or {}).get("waiting") for c in cs)
+    not_ready = any(c.get("type") == "Ready" and c.get("status") != "True" for c in st.get("conditions") or []) \
+        or st.get("phase") not in ("Running", "Succeeded")
+    return (waiting, not_ready, sum(c.get("restartCount", 0) for c in cs))
+
+
 async def collect(inc: dict, tools: ToolRegistry, kube, repo, apps_path: str, signal_digest: str,
                   other_incidents: list[dict], on_step: OnStep | None = None) -> tuple[str, dict[str, str]]:
     ns, wl = inc["namespace"] or "default", inc["workload"]
@@ -84,8 +95,7 @@ async def collect(inc: dict, tools: ToolRegistry, kube, repo, apps_path: str, si
     except Exception:
         pass
     sections.append(("Pods", _cap(await tool("k8s_get", kind="pod", namespace=ns, label_selector=f"app={name}"), CAPS["pods"])))
-    target = max(pods, key=lambda p: sum(c.get("restartCount", 0) for c in (p.get("status") or {}).get("containerStatuses") or []),
-                 default=None)
+    target = max(pods, key=_trouble, default=None)
     obj = target["metadata"]["name"] if target else name
     events = await tool("k8s_events", namespace=ns, object_name=obj)
     sections.append((f"Recent events for {obj}", _cap("\n".join(events.splitlines()[-12:]), CAPS["events"])))

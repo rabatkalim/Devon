@@ -14,7 +14,7 @@ from agent.gate.validate import Gate
 from agent.githost.github import GitHubHost
 from agent.gitrepo import GitRepo
 from agent.ingest.detectors import DetectorHealth, ProbeTarget, Watcher, run_log_tail, run_prober, run_sweep
-from agent.kube import Kube, ensure_kubeconfig
+from agent.kube import Kube, ensure_kubeconfig, token_hours_left
 from agent.llm.client import LLM
 from agent.manager import IncidentManager
 from agent.notify.base import ConsoleNotifier
@@ -75,7 +75,8 @@ async def main() -> None:
                                                    name=s.name), "telegram"
     else:
         notifier, notifier_name = ConsoleNotifier(name=s.name), "web"
-    verifier = Verifier(kube, store, s.watch_namespaces, s.argocd_namespace, s.argocd_app, s.alertmanager_url)
+    verifier = Verifier(kube, store, s.watch_namespaces, s.argocd_namespace, s.argocd_app, s.alertmanager_url,
+                        is_ancestor=repo.is_ancestor)
     manager = IncidentManager(s, store, llm, tools, repo, GitHubHost(s.gitops_repo, s.github_token, s.gitops_branch),
                               gate, notifier, kube, verifier, web_url)
     manager.recover_after_restart()
@@ -83,6 +84,13 @@ async def main() -> None:
     health = DetectorHealth()
     loop = asyncio.get_running_loop()
     await notifier.start(manager)
+    await manager.close_stale_prs()
+    for ident, path in (("devon-agent", s.kubeconfig_read), ("devon-gate", s.kubeconfig_gate)):
+        left = token_hours_left(path)
+        if left is not None and left <= 0:
+            log.error("%s token in %s has EXPIRED: every cluster call will fail. Run `make kubeconfigs`.", ident, path)
+        elif left is not None and left < 24:
+            log.warning("%s token expires in %.0fh. Run `make kubeconfigs` before then.", ident, left)
     Watcher(kube, s.watch_namespaces, s.argocd_namespace, manager.emit, health, loop, s.argocd_app).start()
     targets = probe_targets(s)
     bg = [

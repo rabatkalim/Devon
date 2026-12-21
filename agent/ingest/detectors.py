@@ -104,7 +104,9 @@ class Watcher:
         while not self.stop.is_set():
             w = watch.Watch()
             try:
-                for ev in w.stream(fn, *args, timeout_seconds=300, **(kwargs or {})):
+                # timeout_seconds ends the watch server-side; _request_timeout ends a connection that went
+                # silent (half-open TCP) client-side, which would otherwise block this thread forever.
+                for ev in w.stream(fn, *args, timeout_seconds=300, _request_timeout=330, **(kwargs or {})):
                     if self.stop.is_set():
                         break
                     obj = ev["object"]
@@ -112,6 +114,7 @@ class Watcher:
                     if ev["type"] in ("ADDED", "MODIFIED"):
                         self._emit(handle(obj))
                     self.health.beat("watch")
+                    self.health.beat(f"watch:{name}")  # per stream, so one dead stream shows in /api/health
             except ApiException as e:
                 if e.status != 410:
                     log.warning("watch %s: %s", name, e.reason)
