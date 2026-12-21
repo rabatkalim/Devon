@@ -245,7 +245,7 @@ Every proposed fix runs these checks in order. Any failure means no PR; the fail
 
 | # | Check | How |
 |---|---|---|
-| 1 | Allowlist | Field-by-field diff of old vs new manifests (`agent/gate/allowlist.py`). Allowed: Deployment/StatefulSet replicas, container `resources`, `image`, `env`/`envFrom`, probes; Service `selector`, `targetPort`; ConfigMap `data`; NetworkPolicy (also create or delete); PVC storage request (at most double); Kustomization `resources`. Anything else is rejected. |
+| 1 | Allowlist | Field-by-field diff of old vs new manifests (`agent/gate/allowlist.py`). Allowed: Deployment/StatefulSet replicas, container `resources`, `image` (tag only, same registry and repository), `env`/`envFrom`, probes; Service `selector`, `targetPort`; ConfigMap `data`; NetworkPolicy (also create or delete); PVC storage request (at most double); Kustomization `resources`. Anything else is rejected. |
 | 2 | Render | `kubectl kustomize apps/` builds the whole app |
 | 3 | Schema | `kubeconform` (if installed in `.work/bin`) |
 | 4 | Dry run | `kubectl apply --server-side --dry-run=server` with the `devon-gate` identity |

@@ -96,6 +96,27 @@ def removed_probes(old: dict, new: dict) -> list[str]:
     return out
 
 
+def image_repository(image) -> str:
+    """'registry:5000/team/app:1.2@sha256:...' -> 'registry:5000/team/app'."""
+    name = str(image or "").split("@", 1)[0]
+    head, slash, last = name.rpartition("/")
+    return head + slash + last.split(":", 1)[0]
+
+
+def changed_image_sources(old: dict, new: dict) -> list[str]:
+    """A fix may move an image to another tag, never to another registry or repository. The model reads
+    logs, so a poisoned log line could name an attacker's image, and the sandbox (check 7) runs the fix
+    before a person has seen it."""
+    out = []
+    before = _containers(old)
+    for name, c in _containers(new).items():
+        was, now = (before.get(name) or {}).get("image"), c.get("image")
+        if was != now and image_repository(was) != image_repository(now):
+            out.append(f"changes the image of container '{name}' from {was} to {now}: only the tag may change, "
+                       "not the registry or repository")
+    return out
+
+
 SAFE_PATH = re.compile(r"^[A-Za-z0-9_.\-/]+$")
 LOCAL_FILE = re.compile(r"^[A-Za-z0-9_.\-]+\.ya?ml$")  # a file next to the kustomization, nothing else
 
@@ -172,7 +193,8 @@ def check_fix(old_files: dict[str, str | None], new_files: dict[str, str], apps_
                 if not _allowed(kind, p):
                     problems.append(f"{path}: change to {kind}/{key[1]} field '{p}' is outside the fix allowlist")
             if kind in ("Deployment", "StatefulSet"):
-                problems += [f"{path}: {kind}/{key[1]} {m}" for m in removed_probes(old_docs[key], doc)]
+                problems += [f"{path}: {kind}/{key[1]} {m}" for m in
+                             removed_probes(old_docs[key], doc) + changed_image_sources(old_docs[key], doc)]
             if kind == "PersistentVolumeClaim":
                 try:
                     o = parse_quantity(old_docs[key]["spec"]["resources"]["requests"]["storage"])
