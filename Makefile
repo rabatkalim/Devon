@@ -8,6 +8,8 @@ GITOPS_REPO ?= $(or $(call env_value,GITOPS_REPO),rabatkalim/devon-gitops)
 KUBE_CONTEXT ?= $(or $(call env_value,KUBE_CONTEXT),kind-devon)
 GITOPS_REPO_URL ?= https://github.com/$(GITOPS_REPO).git
 KUBECONFORM_VERSION := v0.6.7
+KC_OS := $(shell uname -s | tr '[:upper:]' '[:lower:]')
+KC_ARCH := $(subst aarch64,arm64,$(subst x86_64,amd64,$(shell uname -m)))
 
 .PHONY: help
 help: ## Show targets
@@ -20,7 +22,7 @@ deps: ## Install Python dependencies (uv)
 
 tools: ## Download kubeconform into .work/bin (optional: put a kyverno CLI there too)
 	mkdir -p .work/bin
-	curl -sSL https://github.com/yannh/kubeconform/releases/download/$(KUBECONFORM_VERSION)/kubeconform-linux-amd64.tar.gz | tar -xz -C .work/bin kubeconform
+	curl -sSL https://github.com/yannh/kubeconform/releases/download/$(KUBECONFORM_VERSION)/kubeconform-$(KC_OS)-$(KC_ARCH).tar.gz | tar -xz -C .work/bin kubeconform
 	.work/bin/kubeconform -v
 
 seed: ## Create + seed the gitops-manifests GitHub repo (once)
