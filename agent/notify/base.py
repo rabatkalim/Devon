@@ -9,6 +9,7 @@ import html
 import logging
 from typing import Protocol
 
+from agent import review
 from agent.complexity import describe_assessment, describe_scores
 
 log = logging.getLogger("devon.notify")
@@ -72,6 +73,8 @@ def approval_card(inc: dict, web_url: str = "", name: str = "") -> str:
         lines.append(f"<b>Sandbox:</b> {e(sim.get('detail') or '')}")
     if gate.get("blast_radius"):
         lines.append(f"<b>Blast radius:</b> {e('; '.join(gate['blast_radius']))}")
+    if inc.get("review"):
+        lines.append(f"{'✅' if inc['review']['result'] == 'agreed' else '⚠️'} <b>Extra review:</b> {e(review.summary(inc['review']))}")
     lines.append(f"<b>Complexity</b> · {e(describe_assessment(fix))}")
     lines.append(f"<b>Model confidence</b> · {e(describe_scores(d, fix))}")
     if inc.get("trust_reason") and inc["trust_reason"] != (fix.get("assessment") or {}).get("reason"):

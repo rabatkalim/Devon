@@ -72,6 +72,10 @@ class Settings(BaseSettings):
     # answer; if the two differ, a human decides (agent/second_opinion.py).
     trust_second_opinion: bool = True
 
+    # Important incidents only (agent/review.py): a blind diagnostician and a skeptic check the answer before a
+    # person sees it. About two more model calls; if they object, one more investigation and two more again.
+    multi_agent: bool = False
+
     # Cluster actions (agent/actions.py): deleting a wedged pod, a failed Job or evicted pods as
     # devon-actor. Off until the devon-actor identity exists in the cluster.
     actions_enabled: bool = False

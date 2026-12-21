@@ -223,7 +223,7 @@ if [ "$IN_CLUSTER" = 1 ]; then
   [ -n "${LLM_BASE_URL:-}" ] && common+=(--set llm.baseUrl="$LLM_BASE_URL")
   [ -n "${MODEL_FAST:-}" ] && common+=(--set llm.modelFast="$MODEL_FAST")
   [ -n "${MODEL_SMART:-}" ] && common+=(--set llm.modelSmart="$MODEL_SMART")
-  for v in TRUST_MIN_CONFIDENCE TRUST_MAX_AUTO_PER_HOUR TRUST_SECOND_OPINION; do
+  for v in TRUST_MIN_CONFIDENCE TRUST_MAX_AUTO_PER_HOUR TRUST_SECOND_OPINION MULTI_AGENT; do
     [ -n "${!v:-}" ] && common+=(--set-string "extraEnv.$v=${!v}")
   done
   RELEASES=()

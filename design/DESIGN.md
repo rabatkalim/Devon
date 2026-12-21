@@ -89,6 +89,7 @@ flowchart LR
 | Incident manager | `agent/manager.py` | Groups signals into incidents and drives each one through the state machine | all agent parts |
 | Store | `agent/store.py` | SQLite: incidents, transitions, signals, steps, token use | manager, verifier, web |
 | Evidence pack | `agent/evidence.py` | Gathers the facts almost every investigation needs, without the model | read-only tools |
+| Extra agents | `agent/review.py` | `MULTI_AGENT=true` only: a blind diagnostician and a skeptic check the answer on important incidents; plain code judges. They can object, never approve | LLM client, read-only tools |
 | Memory | `agent/memory.py` | Lessons from finished incidents and team rules, added to each investigation as a hint; never read by a check or the blind second opinion | SQLite |
 | Read-only tools | `agent/tools/readonly.py`, `registry.py` | `k8s_get`, `k8s_events`, `k8s_logs`, `prom_query`, `git_log`, `git_show`, `read_manifest`, `argocd_status`, `runbook_search` | Kubernetes API, Prometheus, gitops clone |
 | LLM client | `agent/llm/client.py`, `prompts.py` | OpenAI-compatible calls with JSON output, tool calls and rate-limit backoff | LLM endpoint |
@@ -223,6 +224,7 @@ If the symptom is still there after the fix (2 bad checks in a row), the agent p
 | The fix fails the gate | +1: the `FIXER` prompt corrects it |
 | Rejected by a person | +1: a new investigation that includes the reason |
 | Trust mode is about to apply a simple fix by itself | +1: the blind second opinion |
+| `MULTI_AGENT=true`, important incidents only | +2 (blind diagnostician, skeptic), +1 per skeptic tool look-up (at most 2); after an objection +1 investigation and the review again |
 | Postmortem | 0, built from the incident record |
 | Explain button | 1 per press |
 
@@ -254,6 +256,8 @@ Every proposed fix runs these checks in order. Any failure means no PR; the fail
 Fix paths must be plain relative paths (no `..`), checked before anything is written. A kustomization in `apps/network/` may only add local files that the same fix creates, and on the rendered output a fix may only create or delete NetworkPolicies (plus a generator-renamed ConfigMap).
 
 Extra limits outside the gate: confidence below `MIN_CONFIDENCE` (0.7) escalates instead of proposing a fix, and the agent opens at most `MAX_PRS_PER_HOUR` (5) PRs.
+
+**Extra agents (`MULTI_AGENT=true`, important incidents only).** `agent/review.py` runs after the gate and before the PR, and before Devon escalates or ignores an incident. Important: the fix isn't simple, an earlier answer was sent back, a recalled incident had a fix that failed, or Devon is about to give up on the incident. An objection buys one extra investigation per incident, on top of `MAX_FIX_ATTEMPTS`; after that a person decides. The review replaces the Trust-mode second opinion for that incident and is at least as strict: both reviewers must agree. A failed or timed-out reviewer counts as "not confirmed". See the [README](../README.md#extra-agents-for-important-incidents).
 
 **Commit check (every incident, no model call).** `GitRepo.check_suspect` looks up the commit the model blames: it must be in the deployed history, be older than the problem and have changed this service's files. A failed or impossible check doesn't stop the fix; it is shown on the approval card, the PR and the scoreboard, and Trust mode never applies that fix. A real cause in another service's files fails the check too unless the evidence pack included them, so a person decides.
 

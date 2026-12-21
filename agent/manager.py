@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from agent.actions import Actor, action_scope, check as check_actions, describe
 from agent.ask import ask
 from agent.complexity import Assessment, confidence, describe_assessment, describe_scores, manifest_assessment
-from agent import second_opinion
+from agent import review, second_opinion
 from agent.config import Settings
 from agent.evidence import COMMIT_LOOKBACK_S, collect as collect_evidence
 from agent.gate.validate import Gate
@@ -328,9 +328,12 @@ class IncidentManager:
                 self.store.update(iid, triage={"duplicate_of": root["id"]})
                 return
 
-        feedback = ""
-        for attempt in range(1, self.s.max_fix_attempts + 1):
-            self.store.update(iid, attempts=attempt, second_opinion=None)
+        feedback, attempt = "", 0
+        # An objection from the reviewers (MULTI_AGENT) buys one more investigation on top of the usual
+        # attempts, so a needless objection can't use up the last one. Only once per incident.
+        while attempt < self.s.max_fix_attempts + bool(self._sent_back(iid)):
+            attempt += 1
+            self.store.update(iid, attempts=attempt, second_opinion=None, review=None)
             # One model call: triage verdict + diagnosis + first fix proposal.
             diagnosis, old_files, base, pack = await self._investigate(iid, feedback, usage)
             dup = incident_id(diagnosis.get("duplicate_of"))
@@ -338,6 +341,14 @@ class IncidentManager:
                 await self._to(iid, "DROPPED", f"downstream symptom of incident #{dup}")
                 return
             if diagnosis.get("actionable") is False:
+                checked = await self._review(iid, diagnosis, "Ignore this incident: it is not a real problem or has recovered.",
+                                             pack, usage, closing="Devon wants to ignore it")
+                if again := await self._send_back(iid, diagnosis, checked):
+                    feedback = again
+                    continue
+                if checked and checked["result"] == "disagreed":
+                    raise Escalate(f"Devon found nothing to fix ({diagnosis.get('root_cause') or 'no reason given'}), but "
+                                   f"other agents disagree: {checked['reason']}")
                 await self._to(iid, "DROPPED", f"not actionable: {diagnosis.get('root_cause', '')}", notify=False)
                 return
             # Cluster actions the model proposed (agent/actions.py decides whether they may run).
@@ -358,7 +369,13 @@ class IncidentManager:
                 reason = diagnosis.get("escalate_reason") or (
                     f"confidence {diagnosis.get('confidence')} below {self.s.min_confidence}"
                     if low_confidence else "no safe config fix")
-                raise Escalate(f"{diagnosis.get('root_cause', '')} Needs a human: {reason}")
+                checked = await self._review(iid, diagnosis, f"No fix: hand the incident to an engineer. Reason: {reason}",
+                                             pack, usage, closing="Devon wants to hand it to an engineer")
+                if again := await self._send_back(iid, diagnosis, checked):
+                    feedback = again
+                    continue
+                views = f". Extra review: {review.summary(checked)}" if checked and checked["result"] != "agreed" else ""
+                raise Escalate(f"{diagnosis.get('root_cause', '')} Needs a human: {reason}{views}")
             if self.store.prs_since(time.time() - 3600) >= self.s.max_prs_per_hour:
                 raise Escalate(f"PR rate limit reached ({self.s.max_prs_per_hour}/hour). Diagnosis: {diagnosis.get('root_cause')}")
 
@@ -384,7 +401,15 @@ class IncidentManager:
             # Only a "simple" fix passes trust_check; every other level already needs a human. Asked before
             # the PR exists, so nobody closes or merges it while the call runs.
             why = None
-            if self.store.get(iid)["mode"] == "trust" and trust_check() is None:
+            diff = gate.get("diff") or ""
+            does = f"{fix['title']}\n{diff}" + "".join(f"\nThen {describe(s)}: {s.get('reason') or ''}" for s in plan)
+            checked = await self._review(iid, diagnosis, does, pack, usage, level=(fix.get("assessment") or {}).get("level"), diff=diff)
+            if again := await self._send_back(iid, diagnosis, checked):
+                feedback = again
+                continue
+            if checked:
+                why = self._not_confirmed(checked)
+            elif self.store.get(iid)["mode"] == "trust" and trust_check() is None:
                 why = await self._second_opinion(iid, diagnosis, pack, usage)
 
             branch = f"devon/incident-{iid}-{attempt}"
@@ -509,6 +534,43 @@ class IncidentManager:
         self.store.update(iid, second_opinion=opinion)
         self.store.add_step(iid, "second_opinion", opinion["result"], json.dumps(opinion)[:2000])
         return opinion["reason"]
+
+    # ------------------------------------------------- extra agents (agent/review.py)
+    async def _review(self, iid: int, diagnosis: dict, plan: str, pack: str, usage: Usage, level: str | None = None,
+                      closing: str = "", steps: list[dict] | None = None, stuck_pod: bool = False, diff: str = "") -> dict | None:
+        """Two more agents check the answer to an important incident. None when it isn't one, or MULTI_AGENT is off."""
+        if not self.s.multi_agent:
+            return None
+        try:
+            failed = self.memory.failed_fixes(diagnosis.get("recalled") or [])
+        except Exception as e:
+            log.warning("#%d: could not read past failures: %s", iid, e)
+            failed = []
+        why = review.reasons(level, self.store.get(iid)["attempts"], failed, closing)
+        if not why:
+            return None
+        self.store.add_step(iid, "review", "started", "; ".join(why))
+        result = await review.run(self.llm, self.tools, pack, diagnosis, plan, why, usage, steps, stuck_pod, diff)
+        result["again"] = self._sent_back(iid)
+        self.store.update(iid, review=result, second_opinion=result["blind"])
+        self.store.add_step(iid, "review", result["result"], json.dumps(result))
+        return result
+
+    def _sent_back(self, iid: int) -> bool:
+        return any(s["kind"] == "review" and s["name"] == "sent back" for s in self.store.steps(iid))
+
+    async def _send_back(self, iid: int, diagnosis: dict, checked: dict | None) -> str | None:
+        """Feedback for one more investigation if the reviewers object, once per incident. After that a person decides."""
+        if not checked or checked["result"] != "disagreed" or self._sent_back(iid):
+            return None
+        self.store.add_step(iid, "review", "sent back", checked["reason"])
+        await self._to(iid, "INVESTIGATING", f"another agent objected, looking again: {checked['reason']}"[:500])
+        return review.feedback(diagnosis, checked)
+
+    @staticmethod
+    def _not_confirmed(checked: dict) -> str | None:
+        """Why Trust mode may not act on a reviewed fix, or None if both reviewers agreed."""
+        return None if checked["result"] == "agreed" else f"the extra review was {review.summary(checked)}"
 
     async def _propose_fix(self, iid: int, diagnosis: dict, old_files: dict[str, str],
                            usage: Usage, base: str) -> tuple[dict | None, dict]:
@@ -649,14 +711,19 @@ class IncidentManager:
         self.store.update(iid, fix=fix, gate=None, actions={"steps": steps, "results": []})
         await self._to(iid, "FIX_PROPOSED", fix["title"], notify=False)
 
+        checked = await self._review(iid, diagnosis, f"{what}\n{fix['summary']}", pack, usage, level=scope.level, steps=steps,
+                                     stuck_pod=len(proposed) == 1 and proposed[0].get("type") == "delete_pod")
+        if again := await self._send_back(iid, diagnosis, checked):
+            return again
+
         inc, auto = self.store.get(iid), False
         if inc["mode"] == "trust":
             def trust_check() -> str | None:
                 count = self.store.auto_applied_since(time.time() - 3600, AUTO_APPROVER)
                 return action_approval_reason(self.s, self.mode, self.store.get(iid), diagnosis, count)
             why = trust_check()
-            if why is None and self.s.trust_second_opinion:
-                why = await self._second_opinion(iid, diagnosis, pack, usage, steps)
+            if why is None and (checked or self.s.trust_second_opinion):
+                why = self._not_confirmed(checked) if checked else await self._second_opinion(iid, diagnosis, pack, usage, steps)
                 # The cluster may have changed during the call, whatever the answer was.
                 fresh, problems, now = await self._plan_actions(inc, proposed)
                 if problems or [s["uid"] for s in fresh] != [s["uid"] for s in steps]:
@@ -727,6 +794,8 @@ class IncidentManager:
         how = ("Trust mode: applied automatically if it qualifies (Devon comments here when it does); "
                "otherwise approve or reject in Telegram." if self.store.get(iid)["mode"] == "trust"
                else "Approve or reject in Telegram.")
+        seen = self.store.get(iid).get("review")
+        extra = f"**Extra review:** {review.summary(seen)}\n\n" if seen else ""
         ev = "\n".join(f"- {e}" for e in d.get("evidence", [])[:6])
         checks = "\n".join(f"- {'✅' if c['ok'] else '❌'} **{c['name']}**: {c['detail'].splitlines()[0] if c['detail'] else ''}"
                            for c in gate.get("checks", []))
@@ -737,6 +806,7 @@ class IncidentManager:
         return (f"## Incident #{iid}\n\n**Root cause:** {d.get('root_cause')}\n\n"
                 f"**Suspect change:** `{d.get('suspect_commit') or 'n/a'}` {d.get('suspect_change') or ''}{commit_warning(d)}\n\n"
                 f"**Evidence:**\n{ev}\n\n**Fix:** {fix.get('summary', '')} (risk: {fix.get('risk', '?')})\n\n"
+                f"{extra}"
                 f"**Validation gate:**\n{checks}\n\n**Blast radius:**\n{blast}\n\n{after}"
                 f"**Complexity** · {describe_assessment(fix)}\n\n"
                 f"**Model confidence** · {describe_scores(d, fix)}{link}\n\n---\nOpened by {self.s.name}. {how}")
@@ -792,6 +862,8 @@ class IncidentManager:
             approval = f"approved by {inc.get('approver') or 'n/a'}"
             if inc.get("mode") == "trust" and inc.get("trust_reason"):
                 approval += f" (Trust mode, not applied automatically: {inc['trust_reason']})"
+        if inc.get("review"):
+            approval += f". Extra review: {review.summary(inc['review'])}"
         merged = f", merged as `{inc['merge_sha'][:8]}`" if inc.get("merge_sha") else ""
         done = (inc.get("actions") or {}).get("results") or []
         actions = ("Cluster actions run by Devon (as devon-actor):\n" + "\n".join(
