@@ -2,9 +2,9 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     kube_context: str = "kind-devon"
     kubeconfig_read: Path = ROOT / ".work/devon-agent.kubeconfig"
     kubeconfig_gate: Path = ROOT / ".work/devon-gate.kubeconfig"
+    # Deletes pods and Jobs for cluster actions (agent/actions.py), and nothing else.
+    kubeconfig_actor: Path = ROOT / ".work/devon-actor.kubeconfig"
     # NoDecode: read "a,b" as a comma list instead of requiring JSON.
     watch_namespaces: Annotated[list[str], NoDecode] = ["demo"]
     prometheus_url: str = "http://localhost:9090"
@@ -45,6 +47,17 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
     telegram_approvers: Annotated[list[str], NoDecode] = []  # numeric user IDs and/or @usernames
+
+    # Trust mode: "trust" lets Devon apply a qualifying fix without waiting for approval.
+    # This is the mode at startup; the manager holds the live one.
+    devon_mode: Literal["notrust", "trust"] = "notrust"
+    trust_min_confidence: float = Field(0.85, ge=0, le=1)
+    trust_max_auto_per_hour: int = Field(3, ge=0)
+
+    # Cluster actions (agent/actions.py): deleting a wedged pod, a failed Job or evicted pods as
+    # devon-actor. Off until the devon-actor identity exists in the cluster.
+    actions_enabled: bool = False
+    max_actions_per_hour: int = Field(5, ge=0)  # incidents fixed by an action; then Devon escalates
 
     # Behaviour.
     agent_host: str = "0.0.0.0"

@@ -53,6 +53,8 @@ def approval_card(inc: dict, web_url: str = "") -> str:
     if gate.get("blast_radius"):
         lines.append(f"<b>Blast radius:</b> {e('; '.join(gate['blast_radius']))}")
     lines.append(f"<b>Confidence:</b> {d.get('confidence', '?')}")
+    if inc.get("trust_reason"):
+        lines.append(f"<b>Not applied automatically:</b> {e(inc['trust_reason'])}")
     if web_url:
         lines.append(f"<b>Details:</b> {e(web_url)}")
     return "\n".join(lines)

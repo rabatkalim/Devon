@@ -9,6 +9,7 @@ import logging
 import time
 from datetime import datetime, timezone
 
+from agent.actions import Actor, check as check_actions, describe
 from agent.config import Settings
 from agent.evidence import collect as collect_evidence
 from agent.gate.validate import Gate
@@ -22,6 +23,7 @@ from agent.notify.base import Notifier
 from agent.signals import SEVERITY_ORDER, Signal
 from agent.store import TERMINAL, Store
 from agent.tools.registry import ToolRegistry
+from agent.trust import AUTO_APPROVER, action_approval_reason, approval_reason
 from agent.verify import Verifier
 
 log = logging.getLogger("devon.manager")
@@ -40,10 +42,13 @@ class Escalate(Exception):
 
 class IncidentManager:
     def __init__(self, s: Settings, store: Store, llm: LLM, tools: ToolRegistry, repo: GitRepo, githost: GitHost,
-                 gate: Gate, notifier: Notifier, kube: Kube, verifier: Verifier, web_url: str = ""):
+                 gate: Gate, notifier: Notifier, kube: Kube, verifier: Verifier, web_url: str = "",
+                 actor: Actor | None = None):
         self.s, self.store, self.llm, self.tools, self.repo = s, store, llm, tools, repo
         self.githost, self.gate, self.notifier, self.kube, self.verifier = githost, gate, notifier, kube, verifier
         self.web_url = web_url
+        self.actor = actor  # devon-actor; loaded on first use, so a missing kubeconfig can't stop the agent
+        self.mode = s.devon_mode  # live mode; each incident keeps the mode it was opened in
         self.tasks: dict[int, asyncio.Task] = {}
         self.decisions: dict[int, asyncio.Future] = {}
         self._seen: dict[tuple, float] = {}
@@ -65,7 +70,7 @@ class IncidentManager:
                 if self._open_parent(last):
                     self._attach(last["id"], sig)  # still a downstream symptom of an open incident
                     return
-                iid = self.store.create(sig.key, sig.namespace, sig.workload, sig.severity, sig.summary)
+                iid = self.store.create(sig.key, sig.namespace, sig.workload, sig.severity, sig.summary, mode=self.mode)
                 self._attach(iid, sig)
                 inc = self.store.get(iid)
                 log.info("incident #%d opened: %s", iid, sig.summary)
@@ -121,7 +126,8 @@ class IncidentManager:
         if not inc or not fut or fut.done():
             return f"incident #{iid} is not awaiting approval ({inc['state'] if inc else 'unknown'})"
         fut.set_result(("approve", who, ""))
-        return f"approved by {who}; merging"
+        action_only = inc.get("actions") and not (inc.get("fix") or {}).get("new_files")
+        return f"approved by {who}; {'running the cluster action' if action_only else 'merging'}"
 
     async def reject(self, iid: int, who: str, reason: str) -> str:
         fut = self.decisions.get(iid)
@@ -197,14 +203,35 @@ class IncidentManager:
             if diagnosis.get("actionable") is False:
                 await self._to(iid, "DROPPED", f"not actionable: {diagnosis.get('root_cause', '')}", notify=False)
                 return
-            if (diagnosis.get("fix_class") in (None, "none") or diagnosis.get("escalate_reason")
-                    or float(diagnosis.get("confidence") or 0) < self.s.min_confidence):
+            # Cluster actions the model proposed (agent/actions.py decides whether they may run).
+            proposed = diagnosis.get("actions") if self.s.actions_enabled else None
+            proposed = proposed if isinstance(proposed, list) else []
+            no_manifest_fix = diagnosis.get("fix_class") in (None, "none")
+            low_confidence = float(diagnosis.get("confidence") or 0) < self.s.min_confidence
+            if proposed and no_manifest_fix and not diagnosis.get("escalate_reason") and not low_confidence:
+                # Runtime-state problem: nothing to change in git, so no PR.
+                feedback = await self._action_fix(iid, diagnosis, proposed)
+                if feedback is None:
+                    return
+                continue
+            if no_manifest_fix or diagnosis.get("escalate_reason") or low_confidence:
                 reason = diagnosis.get("escalate_reason") or (
                     f"confidence {diagnosis.get('confidence')} below {self.s.min_confidence}"
-                    if float(diagnosis.get("confidence") or 0) < self.s.min_confidence else "no safe config fix")
+                    if low_confidence else "no safe config fix")
                 raise Escalate(f"{diagnosis.get('root_cause', '')} Needs a human: {reason}")
             if self.store.prs_since(time.time() - 3600) >= self.s.max_prs_per_hour:
                 raise Escalate(f"PR rate limit reached ({self.s.max_prs_per_hour}/hour). Diagnosis: {diagnosis.get('root_cause')}")
+
+            # Manifest fix plus actions: the actions are listed in the PR and run after ArgoCD syncs it.
+            plan: list[dict] = []
+            if proposed:
+                plan, problems = await self._plan_actions(self.store.get(iid), proposed)
+                if problems:
+                    self.store.add_step(iid, "action", "refused", "\n".join(problems))
+                    feedback = f"The cluster actions you proposed were refused: {'; '.join(problems)[:1500]}"
+                    continue
+                self._action_limit(diagnosis)
+            self.store.update(iid, actions={"steps": plan, "results": []} if plan else None)
 
             fix, gate = await self._propose_fix(iid, diagnosis, old_files, usage)
             if fix is None:
@@ -213,8 +240,18 @@ class IncidentManager:
 
             branch = f"devon/incident-{iid}-{attempt}"
             await self.repo.commit_branch(branch, fix["new_files"], f"{fix['title']}\n\nIncident #{iid}: {diagnosis.get('root_cause', '')}")
-            number, url = await self.githost.open_pr(branch, fix["title"], self._pr_body(iid, diagnosis, fix, gate))
+            number, url = await self.githost.open_pr(branch, fix["title"], self._pr_body(iid, diagnosis, fix, gate, plan))
             self.store.update(iid, pr_number=number, pr_url=url)
+            inc = self.store.get(iid)
+            if inc["mode"] == "trust":
+                auto = self.store.auto_applied_since(time.time() - 3600, AUTO_APPROVER)
+                why = approval_reason(self.s, self.mode, inc, diagnosis, fix, gate, auto)
+                self.store.update(iid, trust_reason=why)
+                if why is None:
+                    # No await before APPLYING is recorded, so parallel incidents can't exceed the hourly limit.
+                    self.store.update(iid, approver=AUTO_APPROVER)
+                    await self._apply_and_verify(iid, number, fix, "applied automatically in Trust mode; ", proposed)
+                    return
             inc = await self._to(iid, "AWAITING_APPROVAL", f"PR #{number} opened", notify=False)
             fut = asyncio.get_running_loop().create_future()
             self.decisions[iid] = fut
@@ -230,7 +267,7 @@ class IncidentManager:
                 await self._to(iid, "INVESTIGATING", f"rejected by {who}: {reason}")
                 continue
             self.store.update(iid, approver=who)
-            await self._apply_and_verify(iid, number, fix)
+            await self._apply_and_verify(iid, number, fix, actions=proposed)
             return
         raise Escalate(f"no acceptable fix after {self.s.max_fix_attempts} attempts")
 
@@ -268,7 +305,8 @@ class IncidentManager:
         if feedback:
             pack += f"\n\n## IMPORTANT, from the previous attempt\n{feedback}"
         self.store.add_step(iid, "evidence", "pack", f"{len(pack)} chars, {len(old_files)} manifest files")
-        result = await self.llm.run_tools(prompts.INVESTIGATE_AND_FIX, pack, self.tools, self.s.max_tool_calls, usage, on_step)
+        prompt = prompts.INVESTIGATE_AND_FIX_ACTIONS if self.s.actions_enabled else prompts.INVESTIGATE_AND_FIX
+        result = await self.llm.run_tools(prompt, pack, self.tools, self.s.max_tool_calls, usage, on_step)
         triage = {k: result.get(k) for k in ("actionable", "duplicate_of", "severity")}
         diagnosis = {k: v for k, v in result.items() if k != "fix"}
         diagnosis["proposed_fix"] = result.get("fix") or {}
@@ -312,25 +350,154 @@ class IncidentManager:
             log.info("#%d gate failed (attempt %d): %s", iid, attempt + 1, feedback[:300])
         return None, gate_res
 
-    def _pr_body(self, iid: int, d: dict, fix: dict, gate: dict) -> str:
+    # ---------------------------------------------------------- cluster actions
+    def _get_actor(self) -> Actor:
+        if self.actor is None:
+            try:
+                self.actor = Actor.from_kubeconfig(self.s.kubeconfig_actor)
+            except Exception as e:
+                raise Escalate(f"cluster actions are unavailable: could not load the devon-actor identity "
+                               f"from {self.s.kubeconfig_actor.name} ({type(e).__name__})")
+        return self.actor
+
+    def _action_limit(self, diagnosis: dict) -> None:
+        if self.store.actions_since(time.time() - 3600) >= self.s.max_actions_per_hour:
+            raise Escalate(f"cluster action rate limit reached ({self.s.max_actions_per_hour}/hour). "
+                           f"Diagnosis: {diagnosis.get('root_cause')}")
+
+    async def _plan_actions(self, inc: dict, proposed: list) -> tuple[list[dict], list[str]]:
+        """Check the proposal against a fresh snapshot of the namespace. Returns (steps, problems)."""
+        ns = inc["namespace"]
+        try:
+            pods, jobs = await asyncio.gather(asyncio.to_thread(self.kube.pods, ns), asyncio.to_thread(self.kube.jobs, ns))
+        except Exception as e:
+            return [], [f"could not read the current state of {ns}: {type(e).__name__}"]
+        return check_actions(proposed, ns, self.s.watch_namespaces, pods, jobs, inc["workload"])
+
+    async def _execute_actions(self, iid: int, steps: list[dict]) -> None:
+        """Run checked steps one by one. Each is a step on the incident; a refused delete escalates."""
+        actor = self._get_actor()
+        plan = (self.store.get(iid).get("actions") or {}).get("steps") or steps
+        results = []
+        for st in steps:
+            try:
+                outcome = await asyncio.to_thread(actor.run, st)
+            except Exception as e:
+                outcome = f"FAILED: {getattr(e, 'reason', None) or e}"
+            results.append({**st, "outcome": outcome, "ts": time.time()})
+            self.store.add_step(iid, "action", describe(st), f"{outcome}. Reason: {st.get('reason') or 'n/a'}")
+            self.store.update(iid, actions={"steps": plan, "results": results})
+            if outcome.startswith("FAILED"):
+                raise Escalate(f"cluster action failed: {describe(st)}: {outcome[8:]}. Deletions already made are not undone.")
+
+    async def _action_fix(self, iid: int, diagnosis: dict, proposed: list) -> str | None:
+        """Fix by cluster actions alone. Returns feedback for another investigation, or None when the
+        incident is finished (resolved; anything else raises Escalate)."""
+        inc = self.store.get(iid)
+        steps, problems = await self._plan_actions(inc, proposed)
+        if problems:
+            self.store.add_step(iid, "action", "refused", "\n".join(problems))
+            return f"The cluster actions you proposed were refused: {'; '.join(problems)[:1500]}"
+        self._get_actor()  # fail before asking anyone, not after they approve
+        what = "; ".join(describe(s) for s in steps[:5]) + (f" and {len(steps) - 5} more" if len(steps) > 5 else "")
+        # Shaped like a manifest fix so the approval card and the scoreboard can show it.
+        # risk is low by construction: actions.py only passes deletions a controller undoes or pure cleanup.
+        fix = {"title": f"{what} (cluster action, no PR)", "risk": "low",
+               "summary": " ".join(dict.fromkeys(s["reason"] for s in steps if s.get("reason")))}
+        self.store.update(iid, fix=fix, gate=None, actions={"steps": steps, "results": []})
+        await self._to(iid, "FIX_PROPOSED", fix["title"], notify=False)
+
+        inc, auto = self.store.get(iid), False
+        if inc["mode"] == "trust":
+            count = self.store.auto_applied_since(time.time() - 3600, AUTO_APPROVER)
+            why = action_approval_reason(self.s, self.mode, inc, diagnosis, count)
+            self.store.update(iid, trust_reason=why)
+            auto = why is None
+        who = AUTO_APPROVER
+        if not auto:
+            inc = await self._to(iid, "AWAITING_APPROVAL", f"cluster action proposed: {what}", notify=False)
+            fut = asyncio.get_running_loop().create_future()
+            self.decisions[iid] = fut
+            await self.notifier.request_approval(inc)
+            try:
+                decision, who, reason = await asyncio.wait_for(fut, APPROVAL_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                raise Escalate(f"no decision on the cluster action ({what}) within {APPROVAL_TIMEOUT_S // 60} min")
+            if decision == "reject":
+                self.store.update(iid, approver=who, reject_reason=reason)
+                await self._to(iid, "INVESTIGATING", f"rejected by {who}: {reason}")
+                return f"A human rejected the cluster action ({what}). Their reason: {reason}"
+            # The cluster may have changed while we waited: check again, and run only what was approved.
+            approved = {(s["kind"], s["uid"]) for s in steps}
+            fresh, problems = await self._plan_actions(inc, proposed)
+            steps = [s for s in fresh if (s["kind"], s["uid"]) in approved]
+            if problems or not steps:
+                why = "; ".join(problems) or "the approved objects are gone"
+                await self._to(iid, "INVESTIGATING", f"approved action no longer applies: {why}"[:500])
+                return f"The cluster action ({what}) was approved, but the cluster changed before it ran: {why}"[:1500]
+        self._action_limit(diagnosis)
+        # No await between the limit checks and recording APPLYING, so parallel incidents can't exceed them.
+        self.store.update(iid, approver=who)
+        await self._to(iid, "APPLYING", f"{'applied automatically in Trust mode; ' if auto else ''}{what}")
+        await self._execute_actions(iid, steps)
+        inc = await self._to(iid, "VERIFYING", f"cluster action done; watching for {self.s.verify_window_s}s")
+        ok, detail = await self.verifier.verify(inc, self.s.verify_window_s)
+        if not ok:
+            raise Escalate(f"the cluster action ({what}) did not resolve the problem, and there is nothing to revert. {detail}")
+        inc = await self._to(iid, "RESOLVED", f"{detail}. Time to resolve: {int(time.time() - inc['created'])}s")
+        self.store.update(iid, outcome="fixed")
+        asyncio.create_task(self._postmortem(iid))
+        return None
+
+    async def _actions_after_merge(self, iid: int, proposed: list) -> None:
+        """The actions listed in a merged PR. The rollout may already have replaced their targets, so
+        whatever no longer passes the check is skipped (and recorded), and the fix is verified anyway."""
+        inc = self.store.get(iid)
+        approved = {(s["kind"], s["uid"]) for s in (inc.get("actions") or {}).get("steps") or []}
+        fresh, problems = await self._plan_actions(inc, proposed)
+        steps = [s for s in fresh if (s["kind"], s["uid"]) in approved]
+        if not steps:
+            self.store.add_step(iid, "action", "skipped after merge", "; ".join(problems) or "the listed objects are gone")
+            return
+        try:
+            await self._execute_actions(iid, steps)
+        except Escalate as e:
+            self.store.add_step(iid, "action", "failed after merge", str(e))
+            await self.notifier.update(inc, f"{e} Verifying the merged fix anyway.")
+
+    def _pr_body(self, iid: int, d: dict, fix: dict, gate: dict, plan: list[dict] | None = None) -> str:
+        # Written before the Trust decision, so in Trust mode it must hold for both outcomes.
+        how = ("Trust mode: applied automatically if it qualifies (Devon comments here when it does); "
+               "otherwise approve or reject in Telegram." if self.store.get(iid)["mode"] == "trust"
+               else "Approve or reject in Telegram.")
         ev = "\n".join(f"- {e}" for e in d.get("evidence", [])[:6])
         checks = "\n".join(f"- {'✅' if c['ok'] else '❌'} **{c['name']}**: {c['detail'].splitlines()[0] if c['detail'] else ''}"
                            for c in gate.get("checks", []))
         blast = "\n".join(f"- {b}" for b in gate.get("blast_radius", []))
         link = f"\n\nIncident page: {self.web_url}/#incident-{iid}" if self.web_url else ""
+        after = ("**After merge, Devon will:**\n" + "\n".join(f"- {describe(s)}: {s.get('reason') or ''}" for s in plan)
+                 + "\n\n") if plan else ""
         return (f"## Incident #{iid}\n\n**Root cause:** {d.get('root_cause')}\n\n"
                 f"**Suspect change:** `{d.get('suspect_commit') or 'n/a'}` {d.get('suspect_change') or ''}\n\n"
                 f"**Evidence:**\n{ev}\n\n**Fix:** {fix.get('summary', '')} (risk: {fix.get('risk', '?')})\n\n"
-                f"**Validation gate:**\n{checks}\n\n**Blast radius:**\n{blast}\n\n"
-                f"Confidence: {d.get('confidence')}{link}\n\n---\nOpened by the devon agent. Approve or reject in Telegram.")
+                f"**Validation gate:**\n{checks}\n\n**Blast radius:**\n{blast}\n\n{after}"
+                f"Confidence: {d.get('confidence')}{link}\n\n---\nOpened by the devon agent. {how}")
 
-    async def _apply_and_verify(self, iid: int, number: int, fix: dict) -> None:
-        await self._to(iid, "APPLYING", f"merging PR #{number}")
+    async def _apply_and_verify(self, iid: int, number: int, fix: dict, note: str = "",
+                                actions: list | None = None) -> None:
+        inc = await self._to(iid, "APPLYING", f"{note}merging PR #{number}")
+        if inc["approver"] == AUTO_APPROVER:
+            try:  # the PR is the audit trail; say no human approved it
+                await self.githost.comment(number, "Applied automatically by Devon in Trust mode, without human approval.")
+            except Exception as e:
+                log.warning("#%d: could not comment on PR #%d: %s", iid, number, e)
         sha = await self.githost.merge_pr(number, f"{fix['title']} (#{number})")
         self.store.update(iid, merge_sha=sha)
         ok, detail = await self.verifier.wait_synced(sha, self.s.sync_timeout_s)
         if not ok:
             raise Escalate(detail)
+        if actions:
+            await self._actions_after_merge(iid, actions)
         inc = await self._to(iid, "VERIFYING", f"ArgoCD synced {sha[:8]}; watching for {self.s.verify_window_s}s")
         ok, detail = await self.verifier.verify(inc, self.s.verify_window_s)
         if ok:
@@ -357,6 +524,16 @@ class IncidentManager:
         first = "; ".join(dict.fromkeys(s["summary"] for s in sigs[:3])) or inc["title"]
         evidence = "\n".join(f"- {e}" for e in d.get("evidence") or []) or "- n/a"
         took = int((inc["resolved"] or time.time()) - inc["created"])
+        if inc.get("approver") == AUTO_APPROVER:
+            approval = "applied automatically in Trust mode, without human approval"
+        else:
+            approval = f"approved by {inc.get('approver') or 'n/a'}"
+            if inc.get("mode") == "trust" and inc.get("trust_reason"):
+                approval += f" (Trust mode, not applied automatically: {inc['trust_reason']})"
+        merged = f", merged as `{inc['merge_sha'][:8]}`" if inc.get("merge_sha") else ""
+        done = (inc.get("actions") or {}).get("results") or []
+        actions = ("Cluster actions run by Devon (as devon-actor):\n" + "\n".join(
+            f"- {utc(r['ts'])}  {describe(r)}: {r['outcome']}. {r.get('reason') or ''}" for r in done) + "\n\n") if done else ""
         return (f"# Postmortem: incident #{iid} ({inc['workload']})\n\n"
                 f"## Summary\n{inc['workload']} in `{inc['namespace']}` was unhealthy for {took}s. "
                 f"{d.get('root_cause', '')}\n\n"
@@ -364,8 +541,8 @@ class IncidentManager:
                 f"## Root cause\n{d.get('root_cause', 'n/a')}\n\n"
                 f"Caused by commit `{d.get('suspect_commit') or 'n/a'}`: {d.get('suspect_change') or 'n/a'}\n\n"
                 f"Evidence:\n{evidence}\n\n"
-                f"## Fix\n{fix.get('title', 'n/a')} ({inc.get('pr_url') or 'no PR'}), approved by {inc.get('approver') or 'n/a'}, "
-                f"merged as `{(inc.get('merge_sha') or '')[:8]}`. {fix.get('summary', '')}\n\n"
+                f"## Fix\n{fix.get('title', 'n/a')} ({inc.get('pr_url') or 'no PR'}), {approval}{merged}. "
+                f"{fix.get('summary', '')}\n\n{actions}"
                 f"## Detection\nDetectors: {detectors}. First signals: {first}\n\n"
                 f"## Prevention\n- Review changes of class `{d.get('fix_class', 'n/a')}` carefully; this one passed review and broke {inc['workload']}.\n"
                 f"- Consider a policy or CI check that would have caught it before merge.\n")
