@@ -53,3 +53,23 @@ def test_list_handles_incident_without_diagnosis():
 def test_board_is_served():
     r = client(Store(":memory:")).get("/")
     assert r.status_code == 200 and "Behind the scenes" in r.text
+
+
+def test_clear_hides_only_finished_incidents_and_restore_brings_them_back():
+    store = Store(":memory:")
+    done = store.create("demo/api", "demo", "api", "critical", "fixed")
+    store.transition(done, "RESOLVED", "ok")
+    live = store.create("demo/redis", "demo", "redis", "critical", "still open")
+    c = client(store)
+
+    assert c.post(f"/api/incidents/{live}/clear").status_code == 409   # open work is never hidden
+    assert c.post("/api/incidents/clear").json()["cleared"] == 1
+
+    listed = c.get("/api/incidents").json()
+    assert [i["id"] for i in listed["incidents"]] == [live] and listed["stats"]["cleared"] == 1
+    assert len(c.get("/api/incidents?cleared=true").json()["incidents"]) == 2
+    assert len(store.list()) == 2                                        # the manager still sees everything
+
+    assert c.post("/api/incidents/restore").json()["restored"] == 1
+    assert c.post(f"/api/incidents/{done}/clear").status_code == 200
+    assert c.post("/api/incidents/999/clear").status_code == 404

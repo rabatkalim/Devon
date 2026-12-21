@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Incidents</title>
+<title>Devon</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -41,8 +41,32 @@ a { color: var(--link); text-decoration: none; } a:hover { text-decoration: unde
 code, .mono { font-family: var(--mono); font-size: .86em; letter-spacing: 0; }
 :focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; border-radius: 8px; }
 
+/* navbar */
+.bar { position: sticky; top: 0; z-index: 10; background: var(--glass); backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px); border-bottom: 1px solid var(--line); }
+.bar-in { max-width: 1080px; margin: 0 auto; padding: 0 22px; height: 56px; display: flex; align-items: center; gap: 14px; }
+.brand { display: inline-flex; align-items: center; gap: 9px; color: var(--ink); font: 600 19px/1 var(--display); letter-spacing: -0.03em; }
+.brand:hover { text-decoration: none; }
+.brand svg { width: 26px; height: 26px; flex: none; }
+.status { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; color: var(--ink-2); letter-spacing: -0.01em;
+  padding-left: 14px; margin-left: 2px; border-left: 1px solid var(--line); white-space: nowrap; }
+.status i { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+.status.need { color: var(--human); } .status.need i { background: var(--human); box-shadow: 0 0 0 3px var(--human-soft); }
+.status.live { color: var(--live); } .status.live i { background: var(--live); box-shadow: 0 0 0 3px var(--live-soft); animation: pulse 1.4s ease-in-out infinite; }
+.status.down { color: var(--bad); } .status.down i { background: var(--bad); box-shadow: 0 0 0 3px var(--bad-soft); }
+.bar-sp { flex: 1; }
+.mode { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--sunk); color: var(--ink-2); white-space: nowrap; }
+.mode.trust { background: var(--ok-soft); color: var(--ok); }
+.nbtn { font: 500 13px/1 var(--font); letter-spacing: -0.01em; border: 0; border-radius: 999px; padding: 8px 14px; cursor: pointer;
+  background: var(--sunk); color: var(--ink); white-space: nowrap; }
+.nbtn:hover:not(:disabled) { filter: brightness(.96); }
+.nbtn.link { background: transparent; color: var(--link); padding: 8px 6px; }
+.nbtn:disabled { opacity: .4; cursor: default; }
+.clear-x { border: 0; background: transparent; color: var(--ink-3); font: 500 13px/1 var(--font); padding: 6px 8px; margin: -6px -8px -6px 0; border-radius: 999px; cursor: pointer; }
+.clear-x:hover { background: var(--sunk); color: var(--ink); }
+
 /* page */
-.wrap { max-width: 1080px; margin: 0 auto; padding: 32px 22px 48px; }
+.wrap { max-width: 1080px; margin: 0 auto; padding: 28px 22px 48px; }
 .list { display: grid; gap: 18px; }
 .empty-note { color: var(--ink-3); text-align: center; padding: 34px 0; font-size: 15px; }
 .alert { margin-bottom: 18px; padding: 12px 18px; border-radius: 14px; background: var(--bad-soft); color: var(--bad); font-size: 14px; font-weight: 500; letter-spacing: -0.01em; }
@@ -140,6 +164,14 @@ pre .c { display: block; }
 
 @media (max-width: 760px) {
   .wrap { padding: 16px 16px 32px; }
+  .bar-in { padding: 0 16px; gap: 10px; }
+  .mode { display: none; }
+  .status { padding-left: 10px; }
+}
+@media (max-width: 480px) {
+  .wide, .status span { display: none; }
+  .status { border-left: 0; padding-left: 0; }
+  .brand { font-size: 17px; }
   .card { padding: 22px 20px 18px; border-radius: 20px; }
   .bts-grid { grid-template-columns: 1fr; }
   .track li { font-size: 0; } .track li.now, .track li.fail, .track li.win { font-size: 11px; }
@@ -148,6 +180,21 @@ pre .c { display: block; }
 </style>
 </head>
 <body>
+<nav class="bar" aria-label="Devon">
+  <div class="bar-in">
+    <a class="brand" href="/" aria-label="Devon">
+      <svg viewBox="0 0 26 26" aria-hidden="true"><defs><linearGradient id="dg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#0a84ff"/><stop offset="1" stop-color="#30d158"/></linearGradient></defs>
+        <rect width="26" height="26" rx="7.5" fill="url(#dg)"/>
+        <path d="M5 14h4l2-5 3.5 9 2.2-5.5H21" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      Devon</a>
+    <span class="status" id="status" role="status"><i></i><span>Connecting…</span></span>
+    <span class="bar-sp"></span>
+    <span class="mode" id="mode" hidden></span>
+    <button class="nbtn link" id="restore" hidden>Restore cleared</button>
+    <button class="nbtn" id="clear" disabled title="Hide resolved and escalated incidents. Nothing is deleted.">Clear<span class="wide"> finished</span></button>
+  </div>
+</nav>
 <main class="wrap">
   <div class="alert" id="alert" role="status" hidden></div>
   <div class="list" id="l-all"><p class="empty-note">Loading…</p></div>
@@ -256,6 +303,7 @@ function card(i, kind) {
   return `<article class="card ${awaiting ? "need" : ""} ${quiet ? "quiet" : ""}" id="incident-${i.id}">
     <div class="card-top"><span class="wl">${esc(i.workload)}</span><span>${esc(i.namespace)} · #${i.id}</span>
       <span class="pill ${tone}">${esc(STATE_LABEL[i.state] || i.state)}</span><span class="top-sp"></span>
+      ${i.state === "RESOLVED" || i.state === "ESCALATED" ? `<button class="clear-x" data-act="clear" data-id="${i.id}" aria-label="Clear incident ${i.id}" title="Clear this card">Clear</button>` : ""}
       <span class="dur" data-c="${i.created}" data-r="${i.resolved ?? ""}" title="${i.resolved ? "Time to resolve" : "Open for"}"></span></div>
     <p class="rc-label">${c.pending ? "Root cause" : i.root_cause ? "Root cause" : "Outcome"}</p>
     <h3 class="cause ${c.pending ? "pending" : ""}">${esc(c.text)}</h3>
@@ -299,6 +347,11 @@ async function loadDetail(id) {
 }
 
 async function act(id, what) {
+  if (what === "clear") {
+    document.getElementById(`incident-${id}`)?.remove();
+    await post(`/api/incidents/${id}/clear`);
+    prev = {}; return refresh();
+  }
   const body = { who: "web" };
   if (what === "reject") {
     const r = document.getElementById(`reason-${id}`);
@@ -312,7 +365,11 @@ async function act(id, what) {
     const j = await (await fetch(`/api/incidents/${id}/${what}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})).json();
     ui.last[id] = j.message || "";
   } catch { ui.last[id] = "Couldn't reach Devon."; }
-  render(true);
+  prev = {}; await refresh();
+}
+
+async function post(url) {
+  try { return await (await fetch(url, {method: "POST"})).json(); } catch { return {}; }
 }
 
 let prev = {}, data = null, health = null;
@@ -328,7 +385,14 @@ function render(force) {
   const need = all.filter(i => i.state === "AWAITING_APPROVAL");
   const live = all.filter(i => LIVE.includes(i.state));
   const done = all.filter(i => i.state === "RESOLVED" || i.state === "ESCALATED");
-  document.title = need.length ? `(${need.length}) Incidents` : "Incidents";
+  document.title = need.length ? `(${need.length}) Devon` : "Devon";
+  setStatus(need.length ? ["need", `${need.length} need${need.length === 1 ? "s" : ""} you`]
+    : live.length ? ["live", `Working on ${live.length}`] : ["", "All healthy"]);
+  const finished = all.filter(i => ["RESOLVED", "ESCALATED", "DROPPED"].includes(i.state)).length;
+  $("#clear").disabled = !finished;
+  const cleared = data.stats.cleared || 0;
+  $("#restore").hidden = !cleared;
+  $("#restore").innerHTML = `Restore ${cleared}<span class="wide"> cleared</span>`;
   const items = [...need.map(i => [i, "need"]), ...live.map(i => [i, "live"]), ...done.map(i => [i, "done"])];
   const html = items.map(([i, k]) => card(i, k)).join("");
   if (prev.all === html) { tick(); return; }
@@ -340,7 +404,20 @@ function render(force) {
   box.querySelectorAll(".card").forEach(c => { if (!ui.seen.has(c.id)) { ui.seen.add(c.id); if (ui.booted) c.classList.add("new"); } });
   tick(); ui.booted = true;
 }
+function setStatus([tone, text]) {
+  const el = $("#status");
+  el.className = `status ${tone}`;
+  el.lastElementChild.textContent = text;
+}
+
 function renderHealth(ok) {
+  if (!ok) setStatus(["down", "Agent offline"]);
+  else {
+    const trustOn = health.mode === "trust";
+    const m = $("#mode");
+    m.hidden = false; m.textContent = trustOn ? "Trust" : "NoTrust"; m.className = `mode ${trustOn ? "trust" : ""}`;
+    m.title = trustOn ? "Trust mode: Devon applies low-risk, high-confidence fixes on its own" : "NoTrust mode: a person approves every fix";
+  }
   const box = $("#alert");
   let msg = "";
   if (!ok) msg = "Can't reach the agent. Start it with make agent; this page reconnects on its own.";
@@ -364,6 +441,8 @@ async function refresh() {
   for (const id of ui.open) loadDetail(id);
 }
 
+$("#clear").addEventListener("click", async () => { $("#clear").disabled = true; await post("/api/incidents/clear"); prev = {}; refresh(); });
+$("#restore").addEventListener("click", async () => { await post("/api/incidents/restore"); prev = {}; refresh(); });
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-act]"); if (b) { act(Number(b.dataset.id), b.dataset.act); return; }
 });
