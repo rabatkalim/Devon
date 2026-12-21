@@ -282,7 +282,7 @@ flowchart TB
 | The model | Ask for read-only tool calls; propose file contents | Run anything itself, write anywhere, read Secrets |
 | `devon-agent` (Kubernetes) | Read pods, logs, events, workloads, network policies, ArgoCD apps, monitoring objects; call services through the proxy | Write anything; read Secrets |
 | `devon-gate` (Kubernetes) | Server-side dry runs in `demo` | Is never used without `--dry-run=server` |
-| The agent (GitHub token) | Push `devon/incident-*` branches, open/merge/close PRs, push reverts of its own merges and postmortems under `runbooks/` to `main` | Merge without an approval in Telegram or on the web page |
+| The agent (GitHub token) | Push `devon/incident-*` branches, open/merge/close PRs, push reverts of its own merges and postmortems under `runbooks/` to `main` | Merge without an approval in Telegram or on the web page, except in Trust mode for a fix Devon classifies as simple (an exact, Git-confirmed rollback of one small Deployment, both confidence scores ≥ `TRUST_MIN_CONFIDENCE`; see `agent/complexity.py`) |
 | ArgoCD | Read `devon-gitops`, apply `apps/` to `demo` (prune + self-heal) | Sync `runbooks/` (outside its path) |
 | Approvers | Approve, reject with a reason, ask for an explanation | When `TELEGRAM_APPROVERS` is empty, anyone in the chat can |
 | `devon-actor` (Kubernetes) | Delete pods and Jobs in the watched namespace, for the fixed cluster actions in `agent/actions.py` | Delete PVCs or anything else; it is off unless `ACTIONS_ENABLED=true` |
@@ -313,6 +313,8 @@ The scoreboard's write endpoints need `API_TOKEN` and the alert webhook needs `W
 | An incident is escalated or dropped with a PR still open | Closes the PR, so nobody merges an unapproved, unverified fix by hand |
 | A revert conflicts | Reports the failure and leaves the gitops clone usable (abort + reset) |
 | Another commit lands before ArgoCD syncs the fix | Counts the sync if the synced revision contains the fix |
+| `main` moved and the fix PR (branched from the investigated revision) no longer merges | The merge fails and the incident escalates with the PR still open for a person |
+| The model gives no usable confidence score | Escalates with the model's root cause in the note; a fix without a fix confidence is never applied automatically |
 | A kubeconfig token is about to expire | Warns at startup; `/api/health` shows the hours left |
 | The sandbox can't prove a fix | Never asks anyone to approve it; escalates after the attempts run out |
 
