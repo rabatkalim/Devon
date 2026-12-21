@@ -21,6 +21,7 @@ from agent.gitrepo import GitRepo
 from agent.ingest.detectors import scan
 from agent.kube import Kube
 from agent.llm import prompts
+from agent.memory import Memory
 from agent.llm.client import LLM, LLMError, Usage
 from agent.notify.base import Notifier
 from agent.signals import SEVERITY_ORDER, Signal
@@ -53,6 +54,12 @@ class Escalate(Exception):
     pass
 
 
+
+def incident_id(v) -> int | None:
+    """An incident id as the model writes it: 2, "2" or "#2". Anything else is None."""
+    v = str(v).strip().lstrip("#") if v is not None else ""
+    return int(v) if v.isdigit() else None
+
 class IncidentManager:
     def __init__(self, s: Settings, store: Store, llm: LLM, tools: ToolRegistry, repo: GitRepo, githost: GitHost,
                  gate: Gate, notifier: Notifier, kube: Kube, verifier: Verifier, web_url: str = "",
@@ -62,6 +69,12 @@ class IncidentManager:
         self.web_url = web_url
         self.actor = actor  # devon-actor; loaded on first use, so a missing kubeconfig can't stop the agent
         self.mode = s.devon_mode  # live mode; each incident keeps the mode it was opened in
+        self.memory = Memory(store)  # lessons from past incidents and the team's rules (agent/memory.py)
+        try:
+            if n := self.memory.backfill():
+                log.info("memory: %d lessons from incidents handled before memory existed", n)
+        except Exception as e:
+            log.warning("memory backfill failed: %s", e)
         self.tasks: dict[int, asyncio.Task] = {}
         self.decisions: dict[int, asyncio.Future] = {}
         self._seen: dict[tuple, float] = {}
@@ -124,8 +137,8 @@ class IncidentManager:
     def _open_parent(self, last: dict | None) -> dict | None:
         if not last or last["state"] != "DROPPED":
             return None
-        dup = (last.get("triage") or {}).get("duplicate_of")
-        parent = self.store.get(int(dup)) if dup else None
+        dup = incident_id((last.get("triage") or {}).get("duplicate_of"))
+        parent = self.store.get(dup) if dup else None
         return parent if self._parent_active(parent) else None
 
     def _attach(self, iid: int, sig: Signal) -> None:
@@ -171,6 +184,38 @@ class IncidentManager:
             log.warning("#%d: could not close PR #%d: %s", iid, number, e)
 
     # ------------------------------------------------------------- mode (kill switch)
+    # ----------------------------------------------------------------- memory
+    def _learn_rejection(self, iid: int, who: str, reason: str, what: str) -> None:
+        """A rejection with a reason is a team rule from now on, not only feedback for this incident."""
+        if not reason or reason == "no reason given":
+            return
+        inc = self.store.get(iid)
+        try:
+            self.memory.add_rule(f"{reason} (said when rejecting '{what}' on {inc['workload']}, incident #{iid})",
+                                 who, inc["namespace"] or "", source="rejection", incident_id=iid)
+        except Exception as e:
+            log.warning("#%d: could not save the rule: %s", iid, e)
+
+    async def remember(self, text: str, who: str) -> str:
+        text = (text or "").strip()
+        if not text:
+            return "usage: /remember <a rule Devon should follow, e.g. 'never scale redis above 1 replica'>"
+        rid = self.memory.add_rule(text, who)
+        return f"🧠 Rule {rid} saved: Devon will follow it in every investigation. /forget {rid} to drop it."
+
+    async def forget(self, rule_id: str, who: str) -> str:
+        try:
+            n = int(str(rule_id).strip().lstrip("#"))
+        except ValueError:
+            return "usage: /forget <rule number from /rules>"
+        return f"Rule {n} dropped (by {who})." if self.memory.forget_rule(n) else f"No active rule {n}."
+
+    def rules_text(self) -> str:
+        rules = self.memory.rules()
+        if not rules:
+            return "No team rules yet. Approvers add them with /remember <rule>; rejecting a fix with a reason adds one too."
+        return "🧠 Team rules Devon follows:\n" + "\n".join(f"{r['id']}. {r['text']} ({r['who']})" for r in rules)
+
     async def set_mode(self, mode: str, who: str) -> str:
         """Switch Trust mode at runtime. New incidents take the new mode; an open Trust incident falls
         back to a human the moment Trust is switched off (agent/trust.py checks the live mode)."""
@@ -240,6 +285,11 @@ class IncidentManager:
             self.store.add_usage(iid, usage.tokens, usage.ms, usage.calls)
             self.decisions.pop(iid, None)
             self.tasks.pop(iid, None)
+            try:
+                if lesson := self.memory.record(iid):
+                    self.store.add_step(iid, "memory", "lesson saved", json.dumps(lesson)[:2000])
+            except Exception as e:  # memory must never break incident handling
+                log.warning("#%d: could not save the lesson: %s", iid, e)
 
     async def _escalate(self, iid: int, note: str) -> None:
         inc = self.store.get(iid)
@@ -272,8 +322,8 @@ class IncidentManager:
             self.store.update(iid, attempts=attempt, second_opinion=None)
             # One model call: triage verdict + diagnosis + first fix proposal.
             diagnosis, old_files, base, pack = await self._investigate(iid, feedback, usage)
-            dup = diagnosis.get("duplicate_of")
-            if dup and str(dup).isdigit() and int(dup) != iid and self._parent_active(self.store.get(int(dup))):
+            dup = incident_id(diagnosis.get("duplicate_of"))
+            if dup and dup != iid and self._parent_active(self.store.get(dup)):
                 await self._to(iid, "DROPPED", f"downstream symptom of incident #{dup}")
                 return
             if diagnosis.get("actionable") is False:
@@ -351,6 +401,7 @@ class IncidentManager:
                 raise Escalate(f"no decision on PR #{number} within {APPROVAL_TIMEOUT_S // 60} min")
             if decision == "reject":
                 self.store.update(iid, approver=who, reject_reason=reason)
+                self._learn_rejection(iid, who, reason, fix.get("title") or "the fix")
                 await self._close_pr(iid, number, f"Rejected by {who}: {reason}")
                 feedback = f"A human rejected the previous fix ({fix['title']}). Their reason: {reason}"
                 await self._to(iid, "INVESTIGATING", f"rejected by {who}: {reason}")
@@ -395,7 +446,17 @@ class IncidentManager:
         others = [o for o in self.store.open_incidents() if o["id"] != iid]
         pack, old_files = await collect_evidence(inc, self.tools, self.kube, self.repo, self.s.gitops_apps_path,
                                                  self._signal_digest(iid), others, on_step)
-        user = pack  # `pack` stays pure evidence for the blind second opinion
+        user = pack  # `pack` stays pure evidence: the blind second opinion must not see Devon's earlier answers
+        symptoms = {s["symptom"] for s in self.store.signals(iid)}
+        recalled: list[int] = []
+        try:
+            memory, recalled = self.memory.evidence(inc["namespace"], inc["workload"], symptoms, set(old_files), exclude=iid)
+        except Exception as e:
+            memory = ""
+            log.warning("#%d: memory recall failed: %s", iid, e)
+        if memory:
+            user += "\n\n" + memory
+            self.store.add_step(iid, "memory", "recalled " + (", ".join(f"#{i}" for i in recalled) or "team rules"), memory[:2000])
         if feedback:
             user += f"\n\n## IMPORTANT, from the previous attempt\n{feedback}"
         self.store.add_step(iid, "evidence", "pack", f"{len(user)} chars, {len(old_files)} manifest files")
@@ -405,6 +466,7 @@ class IncidentManager:
         diagnosis = {k: v for k, v in result.items() if k != "fix"}
         diagnosis["confidence"] = confidence(result.get("confidence"))
         diagnosis["proposed_fix"] = result["fix"] if isinstance(result.get("fix"), dict) else {}
+        diagnosis["recalled"] = recalled  # past incidents Devon's memory put in front of the model
         self.store.update(iid, triage=triage, severity=result.get("severity") or inc["severity"],
                           diagnosis={k: v for k, v in diagnosis.items() if k != "proposed_fix"})
         self.store.add_step(iid, "diagnosis", "investigate+fix", json.dumps(result)[:4000])
@@ -602,6 +664,7 @@ class IncidentManager:
                 raise Escalate(f"no decision on the cluster action ({what}) within {APPROVAL_TIMEOUT_S // 60} min")
             if decision == "reject":
                 self.store.update(iid, approver=who, reject_reason=reason)
+                self._learn_rejection(iid, who, reason, what)
                 await self._to(iid, "INVESTIGATING", f"rejected by {who}: {reason}")
                 return f"A human rejected the cluster action ({what}). Their reason: {reason}"
             # The cluster may have changed while we waited: check again, and run only what was approved.

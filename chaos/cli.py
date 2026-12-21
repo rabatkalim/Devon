@@ -3,6 +3,7 @@
   devon-chaos list
   devon-chaos inject oom-limit
   devon-chaos inject wedge       # runtime fault (no commit): wedges one api pod
+  devon-chaos inject port-rename # harder: cause in one file, symptom on another workload, fix in a third
   devon-chaos barrage            # one fault per workload, at once
   devon-chaos reset              # restore apps/ to the `baseline` tag (new commit, history kept)
   devon-chaos status
@@ -88,6 +89,18 @@ FAULTS: dict[str, Fault] = {
     "redis-bad-image": Fault("redis", "redis: patch release 7.2.00",
                              [("apps/redis/deployment.yaml", "image: redis:7.2.0", "image: redis:7.2.00")],
                              expected="tag does not exist -> back to 7.2.0", fix_class="image"),
+    # Harder: a tidy-up commit to redis renames its port and adds labels. Every pod stays Running and
+    # Ready, but the redis Service's targetPort names a port that no longer exists, so the Service has
+    # no endpoints and the api fails every request that needs redis. The symptom shows on the api and
+    # frontend, the cause is in redis/deployment.yaml, and the fix belongs in a third file: reverting the
+    # port name is outside the gate's allowlist, so Devon has to point redis/service.yaml at the new name.
+    "port-rename": Fault("redis", "redis: adopt the platform labels and port naming convention",
+                         [("apps/redis/deployment.yaml", "  labels: { app: redis }\nspec:",
+                           "  labels: { app: redis, app.kubernetes.io/component: cache, app.kubernetes.io/part-of: demo }\nspec:"),
+                          ("apps/redis/deployment.yaml", "ports: [{ containerPort: 6379, name: redis }]",
+                           "ports: [{ containerPort: 6379, name: redis-tcp }]")],
+                         expected="service targetPort 'redis' matches no container port -> targetPort: redis-tcp",
+                         fix_class="selector"),
     "wedge": Fault("api", "(runtime) one api pod stops serving", runtime=True,
                    expected="one pod wedged, config fine -> delete that pod (cluster action)", fix_class="action"),
     "pvc-fill": Fault("redis", "redis: enable debug snapshots", needs=(

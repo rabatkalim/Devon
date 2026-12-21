@@ -23,6 +23,7 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlparse
 
 import yaml
 
@@ -85,12 +86,31 @@ def plan(namespaces: list[str], env: dict[str, str]) -> list[DevonPlan]:
     return out
 
 
-def alertmanager_values(template: str, default_webhook: str, devons: list[DevonPlan], token: str = "") -> str:
+# Alerts about Devon itself go straight to the team's Telegram from Alertmanager: a Devon that is down
+# can't report itself. HTML parse mode, Alertmanager's Go templates.
+TELEGRAM_MESSAGE = (
+    '{{ if eq .Status "firing" }}🚨 <b>{{ .CommonLabels.alertname }}</b>'
+    '{{ else }}✅ <b>{{ .CommonLabels.alertname }} resolved</b>{{ end }}\n'
+    '{{ range .Alerts }}{{ .Annotations.summary }}\n{{ .Annotations.description }}\n{{ end }}'
+    '<i>from Prometheus, not from Devon</i>')
+
+
+def alertmanager_values(template: str, default_webhook: str, devons: list[DevonPlan], token: str = "",
+                        telegram_bot_token: str = "", telegram_chat_id: str = "") -> str:
     """The kube-prometheus-stack values with Alertmanager routing filled in.
 
     The first receiver (`devon-agent`) is the default: the laptop agent, or the first Devon in the cluster.
-    Every other Devon gets namespace="NS" routed to its own webhook. Watchdog goes to all of them."""
+    Every other Devon gets namespace="NS" routed to its own webhook. Watchdog goes to all of them.
+    Prometheus scrapes every Devon's /metrics (job "devon"), and alerts about Devon itself (Devon*) go
+    to the team's Telegram chat directly when a bot token and chat id are given."""
     values = yaml.safe_load(template)
+    first = urlparse(default_webhook)
+    targets = [(first.netloc, devons[0].release if devons else "devon")]
+    targets += [(f"{d.release}.devon-system:8088", d.release) for d in devons[1:]]
+    spec = values.setdefault("prometheus", {}).setdefault("prometheusSpec", {})
+    spec["additionalScrapeConfigs"] = [{
+        "job_name": "devon", "metrics_path": "/metrics", "scrape_interval": "15s", "scrape_timeout": "5s",
+        "static_configs": [{"targets": [t], "labels": {"devon": name}} for t, name in targets]}]
     am = values["alertmanager"]["config"]
     def http():  # a fresh dict each time, so the YAML has no anchors/aliases
         return {"http_config": {"authorization": {"credentials": token}}} if token else {}
@@ -104,6 +124,12 @@ def alertmanager_values(template: str, default_webhook: str, devons: list[DevonP
     routes = [{"receiver": n, "matchers": ['alertname = "Watchdog"'], "repeat_interval": "2m",
                **({"continue": True} if i < len(names) - 1 else {})} for i, n in enumerate(names)]
     routes += [{"receiver": d.release, "matchers": [f'namespace = "{d.namespace}"']} for d in others]
+    if telegram_bot_token and telegram_chat_id:
+        receivers.append({"name": "team-telegram", "telegram_configs": [{
+            "bot_token": telegram_bot_token, "chat_id": int(telegram_chat_id), "parse_mode": "HTML",
+            "send_resolved": True, "message": TELEGRAM_MESSAGE}]})
+        routes.insert(0, {"receiver": "team-telegram", "matchers": ['alertname =~ "Devon.*"'],
+                          "group_by": ["alertname", "devon"], "group_wait": "0s", "repeat_interval": "1h"})
     am["route"]["receiver"] = "devon-agent"
     am["route"]["routes"] = routes
     am["receivers"] = receivers
@@ -123,7 +149,8 @@ def main(argv: list[str]) -> None:
         # alertmanager <template> <default webhook> <in-cluster: 0|1>
         template, webhook, in_cluster = argv[1], argv[2], argv[3] == "1"
         print(alertmanager_values(Path(template).read_text(), webhook, devons if in_cluster else devons[:1],
-                                  env.get("WEBHOOK_TOKEN", "")))
+                                  env.get("WEBHOOK_TOKEN", ""), env.get("TELEGRAM_BOT_TOKEN", ""),
+                                  env.get("TELEGRAM_CHAT_ID", "")))
     else:
         sys.exit(__doc__)
 

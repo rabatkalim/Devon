@@ -51,3 +51,19 @@ def test_laptop_mode_sends_everything_to_the_one_agent_without_a_token():
     assert [r["name"] for r in cfg["receivers"]] == ["null", "devon-agent"]
     assert "http_config" not in cfg["receivers"][1]["webhook_configs"][0]
     assert "&id" not in alertmanager_values(TEMPLATE, "http://x", plan(["demo", "shop"], {}), "t")
+
+
+def test_prometheus_scrapes_every_devon_and_devon_alerts_go_straight_to_telegram():
+    devons = plan(["demo", "shop"], {})
+    v = yaml.safe_load(alertmanager_values(TEMPLATE, "http://172.18.0.1:8088/alerts", devons, "",
+                                           "123:abc", "-1001234"))
+    job = v["prometheus"]["prometheusSpec"]["additionalScrapeConfigs"][0]
+    assert job["job_name"] == "devon"
+    assert [c["targets"][0] for c in job["static_configs"]] == ["172.18.0.1:8088", f"{devons[1].release}.devon-system:8088"]
+    am = v["alertmanager"]["config"]
+    assert am["route"]["routes"][0]["receiver"] == "team-telegram"     # first, so Devon alerts never reach Devon
+    tg = next(r for r in am["receivers"] if r["name"] == "team-telegram")["telegram_configs"][0]
+    assert tg["chat_id"] == -1001234 and tg["bot_token"] == "123:abc"
+    # Without a bot, no Telegram receiver (and no half-configured one).
+    v = yaml.safe_load(alertmanager_values(TEMPLATE, "http://x:8088/alerts", devons[:1]))
+    assert not any(r["name"] == "team-telegram" for r in v["alertmanager"]["config"]["receivers"])

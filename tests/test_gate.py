@@ -128,3 +128,19 @@ def test_rendered_output_may_only_gain_network_policies():
     assert rendered_problems(old, old + "---\nkind: NetworkPolicy\nmetadata: {name: p}\n") == []
     assert "create Deployment/miner" in rendered_problems(old, old + "---\nkind: Deployment\nmetadata: {name: miner}\n")[0]
     assert "delete Deployment/api" in rendered_problems(old, "kind: ConfigMap\nmetadata: {name: api-config-aaa}\n")[0]
+
+
+def test_port_rename_must_be_fixed_in_the_service_not_by_reverting_the_deployment():
+    from pathlib import Path
+    from chaos.cli import FAULTS
+    seed = Path(__file__).parent.parent / "infra/gitops-seed"
+    dep_path, svc_path = "apps/redis/deployment.yaml", "apps/redis/service.yaml"
+    good_dep, svc = (seed / dep_path).read_text(), (seed / svc_path).read_text()
+    broken = good_dep
+    for _, old, new in FAULTS["port-rename"].edits:
+        broken = broken.replace(old, new)
+    assert broken != good_dep
+    # Reverting the commit changes container ports and labels: outside the allowlist.
+    assert check_fix({dep_path: broken}, {dep_path: good_dep})
+    # Pointing the Service at the new port name is an allowed fix.
+    assert check_fix({svc_path: svc}, {svc_path: svc.replace("targetPort: redis,", "targetPort: redis-tcp,")}) == []

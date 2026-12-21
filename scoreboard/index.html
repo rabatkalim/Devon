@@ -259,6 +259,7 @@ function track(i) {
 function facts(i) {
   const f = [];
   if (i.suspect_commit) f.push(`<div class="fact"><small>What changed</small><span><code>${esc(String(i.suspect_commit).slice(0, 7))}</code>${i.suspect_change ? ` ${esc(i.suspect_change)}` : ""}</span></div>`);
+  if (i.recalled?.length) f.push(`<div class="fact" title="Similar past incidents Devon's memory gave the model"><small>Remembered</small><span>🧠 ${i.recalled.slice(0, 3).map(n => `<a href="#incident-${Number(n)}">#${Number(n)}</a>`).join(", ")}</span></div>`);
   if (i.complexity) f.push(`<div class="fact"><small>Complexity</small><span>${esc(i.complexity)}</span></div>`);
   for (const [label, score] of [["Diagnosis confidence", i.confidence], ["Fix confidence", i.fix_confidence]]) {
     if (score == null && !i.complexity) continue;

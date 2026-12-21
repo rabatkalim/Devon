@@ -81,3 +81,16 @@ def test_suspect_commits_window():
     now = time.time()
     log = f"aaa1111 {iso(now - 600)} x\n    recent\nbbb2222 {iso(now - 10 * 3600)} y\n    old\n"
     assert evidence.suspect_commits(log, now) == ["aaa1111"]
+
+
+def test_files_of_the_suspect_commit_are_in_the_pack_even_for_another_workload():
+    diff = ("commit 1a2b3c\n\ndiff --git a/apps/redis/deployment.yaml b/apps/redis/deployment.yaml\n--- a\n+++ b\n"
+            "diff --git a/runbooks/x.md b/runbooks/x.md\n")
+    assert evidence.touched_dirs(diff, "apps") == ["apps/redis"]
+    repo = Repo()
+    repo.files = {**Repo.files, "apps/redis/service.yaml": "kind: Service\nmetadata: {name: redis}\n"}
+    files = evidence.candidate_files(repo, "apps", "api", ["apps/redis"])
+    assert files[:3] == ["apps/api/config.env", "apps/api/deployment.yaml", "apps/network/kustomization.yaml"]
+    assert {"apps/redis/deployment.yaml", "apps/redis/service.yaml"} <= set(files)
+    assert "apps/frontend/deployment.yaml" not in files
+    assert "apps/redis/service.yaml" not in evidence.candidate_files(repo, "apps", "api")

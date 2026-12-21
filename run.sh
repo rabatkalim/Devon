@@ -150,6 +150,10 @@ uv run -q python -m agent.fleet_plan alertmanager infra/prometheus-values.yaml "
 chmod 600 .work/prometheus-values.yaml
 helm --kube-context "$CTX" upgrade --install kps prometheus-community/kube-prometheus-stack \
   --version "$KPS_VERSION" -n monitoring --create-namespace -f .work/prometheus-values.yaml --wait --timeout 10m >/dev/null
+# Devon watching Devon: alerts on its own /metrics (sent to Telegram by Alertmanager) and a Grafana dashboard.
+k apply -f infra/monitoring/devon-rules.yaml >/dev/null
+k -n monitoring create configmap devon-dashboard --from-file=devon.json=infra/monitoring/devon-dashboard.json \
+  --dry-run=client -o yaml | k label --local -f - grafana_dashboard=1 -o yaml | k apply -f - >/dev/null
 
 step "argocd"
 k create namespace argocd --dry-run=client -o yaml | k apply -f - >/dev/null
@@ -256,6 +260,7 @@ forward() {  # local-port namespace service remote-port
 }
 forward 9090 monitoring kps-kube-prometheus-stack-prometheus 9090
 forward 9093 monitoring kps-kube-prometheus-stack-alertmanager 9093
+forward 3000 monitoring kps-grafana 80
 forward 8000 demo frontend 80
 forward 8443 argocd argocd-server 443
 if [ "$IN_CLUSTER" = 1 ]; then
@@ -269,6 +274,7 @@ echo "Ready on $CTX."
 echo "  frontend      http://localhost:8000"
 echo "  prometheus    http://localhost:9090"
 echo "  alertmanager  http://localhost:9093"
+echo "  grafana       http://localhost:3000/d/devon-self  (view without login; admin / devon to edit)"
 echo "  argocd        https://localhost:8443  (admin / ${ARGO_PW:-see argocd-initial-admin-secret})"
 if [ "$IN_CLUSTER" = 1 ]; then
   while IFS=$'\t' read -r -u 3 ns rel _ _ _ _ port; do printf "  %-13s http://localhost:%s\n" "devon/$ns" "$port"; done 3<<< "$PLAN"
