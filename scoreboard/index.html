@@ -303,6 +303,7 @@ function facts(i) {
 function card(i, kind) {
   const c = causeOf(i);
   const quiet = kind === "done";
+  const auto = i.approver === "devon (trust)";
   const pr = safeUrl(i.pr_url);
   const awaiting = i.state === "AWAITING_APPROVAL";
   const doing = LIVE.includes(i.state) && i.last_step ? `<div class="doing">${esc(stepText(i.last_step))}…</div>` : "";
@@ -314,13 +315,7 @@ function card(i, kind) {
   let why = i.state === "ESCALATED" && i.root_cause ? (i.escalate_reason || lastNote) : "";
   if (why.startsWith(i.root_cause)) why = why.slice(i.root_cause.length).replace(/^\s*Needs a human:\s*/, "").trim();
   const esc_reason = why && why !== i.root_cause ? `<div class="msg"><b style="color:var(--bad);font-weight:600">Escalated</b>&ensp;${esc(why.length > 220 ? why.slice(0, 220) + "…" : why)}</div>` : "";
-  const actions = awaiting ? `<div class="actions">
-      <button class="btn primary" data-act="approve" data-id="${i.id}">${actionOnly ? "Approve and run" : "Approve and merge"}</button>
-      <input class="reason" id="reason-${i.id}" placeholder="Reason, if rejecting" aria-label="Reason for rejecting incident ${i.id}">
-      <button class="btn danger" data-act="reject" data-id="${i.id}">Reject</button>
-      <button class="btn ghost" data-act="explain" data-id="${i.id}" title="Asks the model once">Explain</button></div>` : "";
   const tone = STATE_TONE[i.state] ?? "live";
-  const auto = i.approver === "devon (trust)";
   const trust = auto ? `<div class="note ok"><b>Applied automatically</b>&ensp;Trust mode: low risk, high confidence, every check passed.</div>`
     : i.mode === "trust" && i.trust_reason ? `<div class="note human"><b>Trust mode held this for a person</b>&ensp;${esc(i.trust_reason)}</div>` : "";
   const steps = i.actions?.steps || [];
@@ -330,6 +325,11 @@ function card(i, kind) {
       return `<div class="act"><span class="pill ${out ? (out.startsWith("FAILED") ? "bad" : "ok") : ""}">${out ? (out.startsWith("FAILED") ? "Failed" : "Done") : "Planned"}</span>
         <code>delete ${esc(st.kind)}/${esc(st.name)}</code><span class="why">${esc(st.reason || "")}</span></div>`; }).join("")}</div>` : "";
   const actionOnly = steps.length && !i.pr_url;
+  const actions = awaiting ? `<div class="actions">
+      <button class="btn primary" data-act="approve" data-id="${i.id}">${actionOnly ? "Approve and run" : "Approve and merge"}</button>
+      <input class="reason" id="reason-${i.id}" placeholder="Reason, if rejecting" aria-label="Reason for rejecting incident ${i.id}">
+      <button class="btn danger" data-act="reject" data-id="${i.id}">Reject</button>
+      <button class="btn ghost" data-act="explain" data-id="${i.id}" title="Asks the model once">Explain</button></div>` : "";
   return `<article class="card ${awaiting ? "need" : ""} ${quiet ? "quiet" : ""}" id="incident-${i.id}">
     <div class="card-top"><span class="wl">${esc(i.workload)}</span><span>${esc(i.namespace)} · #${i.id}</span>
       <span class="pill ${tone}">${esc(STATE_LABEL[i.state] || i.state)}</span><span class="top-sp"></span>
@@ -454,13 +454,15 @@ function renderHealth(ok) {
 async function refresh() {
   try {
     [data, health] = await Promise.all([fetch("/api/incidents").then(r => r.json()), fetch("/api/health").then(r => r.json())]);
-    renderHealth(true); render(false);
-    for (const id of ui.open) loadDetail(id);
   } catch {
     renderHealth(false);
     $("#headline").textContent = "Can't reach Devon.";
     $("#sub").innerHTML = `Start the agent with <code>make agent</code>. This page reconnects on its own.`;
+    return;
   }
+  // A rendering bug is not an unreachable agent: log it and keep the rest of the page.
+  try { renderHealth(true); render(false); } catch (e) { console.error("render failed", e); }
+  for (const id of ui.open) loadDetail(id);
 }
 
 document.addEventListener("click", (e) => {
