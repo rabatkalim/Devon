@@ -5,7 +5,9 @@ image is small and builds offline.
 
 api:
   GET /healthz  process is alive (liveness probe)
-  GET /ready    can serve traffic (readiness probe); fails once the pod is wedged
+  GET /healthz?ready=1  can serve traffic (readiness probe); fails once the pod is wedged.
+                Older images ignore the query and answer like /healthz, so the probe works with both.
+  GET /ready    same as /healthz?ready=1
   GET /deps     checks redis (used by the agent's synthetic prober)
   GET /items    increments a counter in redis; returns 500 when BUGGY=1
   GET /metrics  Prometheus text format
@@ -81,7 +83,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         path = self.path.split("?")[0]
         try:
-            if path == "/healthz":
+            if path == "/healthz" and not (_wedged.is_set() and "ready" in self.path.partition("?")[2]):
                 return self.send(200, json.dumps({"ok": True, "version": VERSION}))
             if path == "/chaos/wedge":
                 if not _wedged.is_set():

@@ -33,6 +33,7 @@ class TelegramNotifier:
         self.handler = handler
         self.app.add_handler(CallbackQueryHandler(self._on_button))
         self.app.add_handler(CommandHandler(["trust", "notrust", "mode"], self._on_mode))
+        self.app.add_handler(CommandHandler(["remember", "forget", "rules"], self._on_memory))
         self.app.add_handler(MessageHandler(filters.REPLY & filters.TEXT, self._on_reply))
         await self.app.initialize()
         await self.app.start()
@@ -120,6 +121,23 @@ class TelegramNotifier:
         result = await self.handler.set_mode(cmd, who)
         if result.startswith("already"):
             await self._send(html.escape(result))
+
+    async def _on_memory(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        """/remember <rule> and /forget <n> (approvers only), /rules (anyone in the chat)."""
+        msg = update.effective_message
+        if str(update.effective_chat.id) != str(self.chat_id):
+            return
+        cmd, _, arg = (msg.text or "").partition(" ")
+        cmd = cmd.lstrip("/").split("@")[0].lower()
+        if cmd == "rules":
+            await self._send(html.escape(self.handler.rules_text()))
+            return
+        if not self._authorized(update.effective_user):
+            await msg.reply_text("Only approvers can change Devon's rules.")
+            return
+        who = update.effective_user.username or str(update.effective_user.id)
+        result = await (self.handler.remember(arg, who) if cmd == "remember" else self.handler.forget(arg, who))
+        await self._send(html.escape(result))
 
     async def _on_reply(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         msg = update.effective_message

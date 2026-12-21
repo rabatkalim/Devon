@@ -1,5 +1,17 @@
 # kube-prometheus-stack, trimmed for a laptop. AGENT_WEBHOOK is substituted by run.sh.
-grafana: { enabled: false }
+# Grafana: only Devon's own dashboard (infra/monitoring/devon-dashboard.json, loaded by run.sh through the
+# dashboard sidecar). Anyone can view without logging in; admin / devon to edit. Laptop demo settings.
+grafana:
+  enabled: true
+  adminPassword: devon
+  defaultDashboardsEnabled: false
+  service: { type: NodePort, nodePort: 30300 }
+  resources: { requests: { cpu: 50m, memory: 128Mi } }
+  grafana.ini:
+    auth.anonymous: { enabled: true, org_role: Viewer }
+    analytics: { check_for_updates: false, reporting_enabled: false }
+  sidecar:
+    dashboards: { enabled: true, label: grafana_dashboard, labelValue: "1" }
 kubeEtcd: { enabled: false }
 kubeControllerManager: { enabled: false }
 kubeScheduler: { enabled: false }

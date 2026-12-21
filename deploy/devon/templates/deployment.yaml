@@ -80,8 +80,8 @@ spec:
           readinessProbe:
             httpGet: { path: /api/health, port: http }
             periodSeconds: 10
-          livenessProbe:
-            httpGet: { path: /api/health, port: http }
+          livenessProbe:            # /healthz fails when a detector goes silent: restart a hung Devon too
+            httpGet: { path: /healthz, port: http }
             initialDelaySeconds: 30
             periodSeconds: 20
             failureThreshold: 6

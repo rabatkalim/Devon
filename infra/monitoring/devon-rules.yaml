@@ -1,0 +1,33 @@
+# Alerts about Devon itself. Prometheus scrapes every Devon's /metrics (job "devon", set up by
+# agent/fleet_plan.py) and Alertmanager sends these straight to the team's Telegram chat, never through
+# Devon: the thing that's down can't report itself. Applied by run.sh.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: devon-self
+  namespace: monitoring
+spec:
+  groups:
+    - name: devon-self
+      rules:
+        - alert: DevonDown
+          expr: up{job="devon"} == 0
+          for: 1m
+          labels: { severity: critical }
+          annotations:
+            summary: "Devon ({{ $labels.devon }}) is down: nobody is watching the cluster"
+            description: "Prometheus can't reach {{ $labels.instance }}/metrics for over a minute. Incidents won't be detected or fixed until it's back. Check the agent (make agent, or kubectl -n devon-system get pods)."
+        - alert: DevonNotWatching
+          expr: devon_detectors_stale > 0
+          for: 1m
+          labels: { severity: critical }
+          annotations:
+            summary: "Devon ({{ $labels.devon }}) is up but {{ $value }} detector(s) stopped reporting"
+            description: "Devon answers, but part of what it watches has gone silent, so new problems may be missed. In the cluster the liveness probe (/healthz) restarts it."
+        - alert: DevonAlertsNotArriving
+          expr: devon_alertmanager_watchdog_age_seconds > 300
+          for: 2m
+          labels: { severity: warning }
+          annotations:
+            summary: "Devon ({{ $labels.devon }}) hasn't heard Alertmanager's heartbeat for {{ $value | humanizeDuration }}"
+            description: "Alerts from Prometheus may not be reaching Devon (webhook or route broken). Devon's own watches still work."

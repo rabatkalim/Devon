@@ -24,6 +24,9 @@ class ApprovalHandler(Protocol):
     async def reject(self, iid: int, who: str, reason: str) -> str: ...
     async def explain(self, iid: int) -> str: ...
     async def set_mode(self, mode: str, who: str) -> str: ...
+    async def remember(self, text: str, who: str) -> str: ...
+    async def forget(self, rule_id: str, who: str) -> str: ...
+    def rules_text(self) -> str: ...
 
 
 class Notifier(Protocol):
@@ -50,6 +53,9 @@ def approval_card(inc: dict, web_url: str = "", name: str = "") -> str:
     ]
     if d.get("suspect_commit"):
         lines.append(f"<b>Caused by:</b> commit <code>{e(str(d['suspect_commit'])[:8])}</code>: {e(d.get('suspect_change') or '')}")
+    if d.get("recalled"):
+        lines.append("🧠 <b>Remembered:</b> " + ", ".join(f"#{int(i)}" for i in d["recalled"][:3])
+                     + " (similar past incidents Devon used)")
     ev = d.get("evidence") or []
     if ev:
         lines += ["", "<b>Evidence:</b>"] + [f"• {e(str(x))[:200]}" for x in ev[:3]]
