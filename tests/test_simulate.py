@@ -89,6 +89,19 @@ def test_problems_use_the_detector_rules_for_the_workload_only():
     assert [s for s, _ in found] == ["OOMKilled"]
 
 
+def test_startup_probe_failures_of_a_pod_that_is_now_ready_are_not_problems():
+    now = time.time()
+    ready = {"metadata": {"name": "api-7b5797cc4-zjvmj", "namespace": "s", "labels": {"app": "api"}, "creationTimestamp": iso(60)},
+             "status": {"phase": "Running", "conditions": [{"type": "Ready", "status": "True", "lastTransitionTime": iso(20)}],
+                        "containerStatuses": [{"name": "api", "restartCount": 0, "state": {"running": {}}}]}}
+    ev = {"type": "Warning", "reason": "Unhealthy", "message": "Readiness probe failed: connection refused",
+          "lastTimestamp": iso(50), "involvedObject": {"kind": "Pod", "name": "api-7b5797cc4-zjvmj", "namespace": "s"}}
+    assert problems([ready], [], [], [ev], "api", now) == []  # came up after the failure: start-up noise
+    unready = {**ready, "status": {**ready["status"], "conditions": [{"type": "Ready", "status": "False",
+                                                                       "lastTransitionTime": iso(55)}]}}
+    assert [s for s, _ in problems([unready], [], [], [ev], "api", now)] == ["ProbeFailing"]
+
+
 def test_hard_symptom_reproduces_at_once_soft_one_only_after_startup():
     j = Judge("api", {"OOMKilled"}, settle_s=30, start=0)
     j.observe_main([("Unavailable", "api: 0/1")], now=5)
