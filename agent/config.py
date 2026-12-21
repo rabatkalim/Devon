@@ -79,6 +79,11 @@ class Settings(BaseSettings):
     agent_port: int = 8088
     # Address people use to open the scoreboard, for links in messages and PRs. Empty = http://<hostname>:<port>.
     public_url: str = ""
+    # Shared secrets for the HTTP API. Empty = open (fine on a laptop; the agent warns at startup).
+    # API_TOKEN: approve / reject / explain / clear on the scoreboard (the page asks for it once).
+    # WEBHOOK_TOKEN: Alertmanager's bearer token for POST /alerts (run.sh puts it in Alertmanager's config).
+    api_token: str = ""
+    webhook_token: str = ""
     # Other Devons' scoreboard URLs for the fleet view (/fleet), comma separated. This Devon is always shown.
     fleet_peers: Annotated[list[str], NoDecode] = []
     db_path: Path = ROOT / ".work/devon.db"

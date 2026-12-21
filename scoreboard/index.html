@@ -362,14 +362,29 @@ async function act(id, what) {
   ui.last[id] = what === "explain" ? "Asking the model…" : "Sending…";
   document.getElementById(`msg-${id}`).textContent = ui.last[id];
   try {
-    const j = await (await fetch(`/api/incidents/${id}/${what}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})).json();
-    ui.last[id] = j.message || "";
+    const r = await authFetch(`/api/incidents/${id}/${what}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const j = await r.json();
+    ui.last[id] = r.status === 401 ? "Not allowed: wrong or missing API token." : (j.message || "");
   } catch { ui.last[id] = "Couldn't reach Devon."; }
   prev = {}; await refresh();
 }
 
+// Write calls carry API_TOKEN when the agent has one. The page asks once and remembers it in this browser.
+function savedToken() { try { return localStorage.getItem("devon-token") || ""; } catch { return ""; } }
+async function authFetch(url, opts = {}) {
+  const send = () => fetch(url, {...opts, headers: {...(opts.headers || {}), "X-Devon-Token": savedToken()}});
+  let r = await send();
+  if (r.status === 401) {
+    const t = prompt("This Devon needs its API token to make changes (API_TOKEN in .env):");
+    if (!t) return r;
+    try { localStorage.setItem("devon-token", t.trim()); } catch { /* private window: ask again next time */ }
+    r = await send();
+  }
+  return r;
+}
+
 async function post(url) {
-  try { return await (await fetch(url, {method: "POST"})).json(); } catch { return {}; }
+  try { return await (await authFetch(url, {method: "POST"})).json(); } catch { return {}; }
 }
 
 let prev = {}, data = null, health = null;
