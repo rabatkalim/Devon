@@ -16,7 +16,7 @@ detect → triage → investigate (1 model call) → validation gate → PR → 
 | Manifests | [rabatkalim/devon-gitops](https://github.com/rabatkalim/devon-gitops) (private). ArgoCD syncs `apps/`; runbooks and postmortems live in `runbooks/` |
 | Design | [design/DESIGN.md](design/DESIGN.md): every component, the lifecycle, permissions, failure handling, interfaces |
 | Picture | [media/devon.png](media/devon.png) |
-| Tests | `make test`: 50 unit tests, no cluster needed. `make scenarios`: every fault end to end (needs a cluster and a running agent) |
+| Tests | `make test`: about 560 unit tests, no cluster needed. `make scenarios`: every fault end to end (needs a cluster and a running agent) |
 
 ## Run it
 

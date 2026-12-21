@@ -234,3 +234,13 @@ async def test_other_bad_requests_are_still_not_retried():
     fake = Scripted([bad_request("model `x` does not exist")])
     with pytest.raises(LLMError, match="does not exist"):
         await LLM("", "", "fast", "smart", client=fake).json("s", "u")
+
+
+async def test_the_tool_budget_also_holds_inside_one_reply():
+    """A model that asks for five tools at once still gets `max_calls` of them (found in the 2026-12-21 audit)."""
+    seen = []
+    fake = FakeClient([msg(tool_calls=[call("echo", {"text": str(i)}, id=f"c{i}") for i in range(5)]), msg(content='{"done": true}')])
+    llm = LLM("", "", "fast", "smart", client=fake)
+    assert await llm.run_tools("sys", "user", registry(seen), max_calls=2, usage=Usage()) == {"done": True}
+    assert seen == ["0", "1"]
+    assert "tools" not in fake.requests[1] and "echo:1" in fake.requests[1]["messages"][-1]["content"]

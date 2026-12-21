@@ -93,7 +93,7 @@ flowchart LR
 | Memory | `agent/memory.py` | Lessons from finished incidents and team rules, added to each investigation as a hint; never read by a check or the blind second opinion | SQLite |
 | Read-only tools | `agent/tools/readonly.py`, `registry.py` | `k8s_get`, `k8s_events`, `k8s_logs`, `prom_query`, `git_log`, `git_show`, `read_manifest`, `argocd_status`, `runbook_search` | Kubernetes API, Prometheus, gitops clone |
 | LLM client | `agent/llm/client.py`, `prompts.py` | OpenAI-compatible calls with JSON output, tool calls, rate-limit backoff and another try when the model writes invalid JSON | LLM endpoint |
-| Validation gate | `agent/gate/validate.py`, `allowlist.py`, `infra/policies/` | Six checks every fix must pass before a person sees it | Kubernetes API (dry run only), kustomize, kubeconform, kyverno |
+| Validation gate | `agent/gate/validate.py`, `allowlist.py`, `infra/policies/` | Seven checks every fix must pass before a person sees it (the seventh, the sandbox, only with `SIMULATE=true`) | Kubernetes API (dry run only), kustomize, kubeconform, kyverno |
 | Pre-merge check | `agent/premerge.py` | With `PREMERGE=true`, runs each open developer PR next to `main` in the sandbox (as `devon-sim`), reports on the PR whether it would break a workload and names a matching past incident. No model call; never merges or edits a PR | sandbox, `devon-gitops`, GitHub |
 | Git clone | `agent/gitrepo.py` | The agent's local clone of `devon-gitops` (`.work/agent-gitops`): read, branch, commit, revert, push | `devon-gitops` |
 | Git host | `agent/githost/github.py` | Opens, merges and closes PRs through the GitHub REST API | GitHub |
@@ -127,7 +127,7 @@ flowchart LR
   sig --> key{"key = namespace/workload"}
   key -- "incident already open" --> attach["Attach as evidence<br/>raise severity if higher"]
   key -- "escalated, still signalling" --> attach2["Attach to the escalated incident"]
-  key -- "downstream of an open incident" --> attach3["Attach to its parent"]
+  key -- "downstream of an open incident" --> attach3["Keep it with the dropped duplicate<br/>no new incident"]
   key -- "new" --> open["Open incident<br/>start its pipeline"]
 ```
 
@@ -152,6 +152,9 @@ stateDiagram-v2
   INVESTIGATING --> FIX_PROPOSED: the gate passes
   INVESTIGATING --> INVESTIGATING: the gate fails, retry with the failures
   FIX_PROPOSED --> AWAITING_APPROVAL: PR opened, card sent
+  FIX_PROPOSED --> APPLYING: Trust mode, the fix qualifies
+  FIX_PROPOSED --> INVESTIGATING: the extra agents object, or the action's target changed
+  FIX_PROPOSED --> ESCALATED: cluster action limit reached
   AWAITING_APPROVAL --> INVESTIGATING: rejected, retry with the reason
   AWAITING_APPROVAL --> ESCALATED: no decision in 30 min
   AWAITING_APPROVAL --> APPLYING: approved, the agent merges the PR
@@ -159,13 +162,14 @@ stateDiagram-v2
   APPLYING --> VERIFYING: ArgoCD synced the merge commit
   VERIFYING --> RESOLVED: rollout done and quiet for 180s
   VERIFYING --> ROLLED_BACK: symptom persists
+  VERIFYING --> ESCALATED: a cluster action didn't help (nothing to revert)
   ROLLED_BACK --> ESCALATED: revert pushed, a person takes over
   RESOLVED --> [*]
   ESCALATED --> [*]
   DROPPED --> [*]
 ```
 
-Every transition is a row in SQLite, with a timestamp and a note, which gives the scoreboard its timings and the postmortem its timeline. Retries are capped by `MAX_FIX_ATTEMPTS` (default 2). After a restart, incidents that were still open are closed as `DROPPED`; any that are still failing are detected again.
+Every transition is a row in SQLite, with a timestamp and a note, which gives the scoreboard its timings and the postmortem its timeline. Not drawn: from any open state, a failure of Devon itself (model down, agent error) goes to `ESCALATED`, and a restart closes the incident as `DROPPED`. `tests/test_architecture.py` checks the manager against this diagram. Retries are capped by `MAX_FIX_ATTEMPTS` (default 2). After a restart, incidents that were still open are closed as `DROPPED`; any that are still failing are detected again.
 
 ---
 
@@ -246,7 +250,7 @@ Every proposed fix runs these checks in order. Any failure means no PR; the fail
 
 | # | Check | How |
 |---|---|---|
-| 1 | Allowlist | Field-by-field diff of old vs new manifests (`agent/gate/allowlist.py`). Allowed: Deployment/StatefulSet replicas, container `resources`, `image` (tag only, same registry and repository), `env`/`envFrom`, probes; Service `selector`, `targetPort`; ConfigMap `data`; NetworkPolicy (also create or delete); PVC storage request (at most double); Kustomization `resources`. Anything else is rejected. |
+| 1 | Allowlist | Field-by-field diff of old vs new manifests (`agent/gate/allowlist.py`). Allowed: Deployment/StatefulSet replicas, container `resources`, `image` (tag only, same registry and repository), `env`/`envFrom`, probes (never a new `exec` command); Service `selector`, `targetPort`; ConfigMap `data`; NetworkPolicy (also create or delete); PVC storage request (at most double); Kustomization `resources`. Anything else is rejected, and so is a file that defines the same object twice. |
 | 2 | Render | `kubectl kustomize apps/` builds the whole app |
 | 3 | Schema | `kubeconform` (if installed in `.work/bin`) |
 | 4 | Dry run | `kubectl apply --server-side --dry-run=server` with the `devon-gate` identity |
@@ -273,6 +277,8 @@ flowchart TB
   subgraph k8s["Kubernetes"]
     ra["devon-agent<br/>ClusterRole devon-agent-read<br/>get/list/watch, no Secrets<br/>+ services/proxy get for probes"]
     rg["devon-gate<br/>read, + create/update/patch in ns demo<br/>used only with --dry-run=server"]
+    rx["devon-actor<br/>delete pods and Jobs in ns demo<br/>only with ACTIONS_ENABLED=true"]
+    rs["devon-sim<br/>write only inside devon-sim-* namespaces<br/>only with SIMULATE or PREMERGE"]
   end
   subgraph git["GitHub"]
     tok["GITHUB_TOKEN<br/>contents + pull requests write<br/>on rabatkalim/devon-gitops"]
@@ -283,6 +289,8 @@ flowchart TB
   end
   tools["Detectors, tools, verifier"] --> ra
   gate["Validation gate"] --> rg
+  act["Cluster actions"] --> rx
+  sbx["Sandbox, pre-merge check"] --> rs
   mgr["Incident manager"] --> tok
   argocd["ArgoCD"] --> argoc
   person["Engineer"] --> appr
@@ -295,11 +303,11 @@ flowchart TB
 | `devon-gate` (Kubernetes) | Server-side dry runs in `demo` | Is never used without `--dry-run=server` |
 | The agent (GitHub token) | Push `devon/incident-*` branches, open/merge/close PRs, push reverts of its own merges and postmortems under `runbooks/` to `main` | Merge without an approval in Telegram or on the web page, except in Trust mode for a fix Devon classifies as simple (an exact, Git-confirmed rollback of one small Deployment, both confidence scores ≥ `TRUST_MIN_CONFIDENCE`, and a matching blind second opinion unless switched off; see `agent/complexity.py`) |
 | ArgoCD | Read `devon-gitops`, apply `apps/` to `demo` (prune + self-heal) | Sync `runbooks/` (outside its path) |
-| Approvers | Approve, reject with a reason, ask for an explanation | When `TELEGRAM_APPROVERS` is empty, anyone in the chat can |
+| Approvers | Approve, reject with a reason, ask for an explanation | Approve under the name `devon (trust)`: it marks automatic fixes. When `TELEGRAM_APPROVERS` is empty, anyone in the chat can approve |
 | `devon-actor` (Kubernetes) | Delete pods and Jobs in the watched namespace, for the fixed cluster actions in `agent/actions.py` | Delete PVCs or anything else; it is off unless `ACTIONS_ENABLED=true` |
 | `devon-sim` (Kubernetes) | Create and delete `devon-sim-*` namespaces labelled `devon.dev/sim=true` and write workloads inside them | Write anywhere else: a ValidatingAdmissionPolicy (`infra/rbac/sim.yaml`, `failurePolicy: Fail`) denies it, and the agent checks with a dry run before each simulation that it does |
 
-**In the cluster, one Devon per namespace** (`deploy/devon`, `./run.sh --in-cluster`): each release in `devon-system` gets `devon-<ns>-agent`, `-gate` and optionally `-actor` service accounts with **Roles in its own namespace only**, plus get/list/watch on its own ArgoCD Application (`resourceNames`). No ClusterRole. With `NAMESPACE_SCOPED=true` the agent doesn't watch nodes, ignores node alerts, and its model tools refuse other namespaces. Alertmanager routes each namespace's alerts to its Devon; `/fleet` shows all of them.
+**In the cluster, one Devon per namespace** (`deploy/devon`, `./run.sh --in-cluster`): each release in `devon-system` gets `devon-<ns>-agent`, `-gate` and optionally `-actor` service accounts with **Roles in its own namespace only**, plus get/list/watch on its own ArgoCD Application (`resourceNames`). No ClusterRole. With `NAMESPACE_SCOPED=true` the agent doesn't watch nodes, ignores node alerts, and its model tools refuse other namespaces. Prometheus has no RBAC, so `prom_query` only runs a query in which every metric carries `namespace="<its namespace>"`. Alertmanager routes each namespace's alerts to its Devon; `/fleet` shows all of them.
 
 The scoreboard's write endpoints need `API_TOKEN` and the alert webhook needs `WEBHOOK_TOKEN`, when set. Both are empty by default; set them before the page is reachable from other machines.
 
@@ -324,7 +332,7 @@ The scoreboard's write endpoints need `API_TOKEN` and the alert webhook needs `W
 | An incident is escalated or dropped with a PR still open | Closes the PR, so nobody merges an unapproved, unverified fix by hand |
 | A revert conflicts | Reports the failure and leaves the gitops clone usable (abort + reset) |
 | Another commit lands before ArgoCD syncs the fix | Counts the sync if the synced revision contains the fix |
-| `main` moved and the fix PR (branched from the investigated revision) no longer merges | The merge fails and the incident escalates with the PR still open for a person |
+| `main` moved and the fix PR (branched from the investigated revision) no longer merges | The merge fails, Devon closes the PR and escalates as its own failure, so the problem is investigated again on the new `main` after 2 min |
 | The model gives no usable confidence score | Escalates with the model's root cause in the note; a fix without a fix confidence is never applied automatically |
 | The blind second opinion disagrees, fails or takes over 2 min | Asks a human; the approval card says why |
 | A kubeconfig token is about to expire | Warns at startup; `/api/health` shows the hours left |

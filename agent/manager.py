@@ -239,7 +239,17 @@ class IncidentManager:
         return f"{'Trust' if mode == 'trust' else 'NoTrust'} mode on"
 
     # ------------------------------------------------------------- approvals
+    @staticmethod
+    def _reserved(who: str) -> str | None:
+        """The web page sends the approver's name as text. Devon's own name there would record a human
+        decision as an automatic one: in the PR comment, the postmortem and the hourly Trust limit."""
+        if str(who or "").strip().casefold() == AUTO_APPROVER:
+            return f"'{AUTO_APPROVER}' is Devon's own name for automatic fixes; use yours"
+        return None
+
     async def approve(self, iid: int, who: str) -> str:
+        if refused := self._reserved(who):
+            return refused
         fut = self.decisions.get(iid)
         inc = self.store.get(iid)
         if not inc or not fut or fut.done():
@@ -249,6 +259,8 @@ class IncidentManager:
         return f"approved by {who}; {'running the cluster action' if action_only else 'merging'}"
 
     async def reject(self, iid: int, who: str, reason: str) -> str:
+        if refused := self._reserved(who):
+            return refused
         fut = self.decisions.get(iid)
         if not fut or fut.done():
             return f"incident #{iid} is not awaiting approval"

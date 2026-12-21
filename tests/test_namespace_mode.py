@@ -192,3 +192,63 @@ def test_health_names_the_devon_and_its_namespaces():
 def test_approval_card_says_which_devon_asks():
     card = approval_card({"id": 3, "workload": "web"}, name="devon/shop")
     assert card.startswith("🙋 [devon/shop] <b>Incident #3: web</b>")
+
+
+# --- Prometheus has no RBAC: a scoped Devon may only ask about its own namespace ------------------
+
+OWN = ['max by (container) (max_over_time(container_memory_working_set_bytes{namespace="shop",pod=~"api-.*",container!=""}[1h]))',
+       'kubelet_volume_stats_used_bytes{namespace="shop"} / kubelet_volume_stats_capacity_bytes{namespace="shop"}',
+       'sum(rate(http_requests_total{namespace="shop", code=~"5.."}[5m])) by (pod) / on (pod) group_left (node) sum by (pod) (up{namespace="shop"})',
+       'histogram_quantile(0.9, sum by (le) (rate(x_bucket{namespace="shop"}[5m] offset 5m)))',
+       "up{namespace='shop', pod=\"}\"}", '{__name__=~"up|x", namespace="shop"}', "time() - 3600"]
+OTHERS = ["up", 'kube_pod_info{namespace="demo"}', 'up{namespace=~".*"}', 'up{namespace!="shop"}', 'up{namespace="shopx"}',
+          "sum(container_memory_working_set_bytes)", 'up{namespace="shop"} or kube_secret_info', 'up{pod="namespace=\\"shop\\""}',
+          'up{pod=`x,namespace="shop",`}', 'up{namespace="shop",pod="}"} or secret{x="1"}', '{__name__=~".+"}', "up{}",
+          'up{namespace="shop"} / on (pod) up', 'up{namespace="shop"} # x\n or up', 'up{namespace="shop"', "sum by (namespace) (up)"]
+
+
+@pytest.mark.parametrize("query", OWN)
+def test_queries_about_the_own_namespace_pass(query):
+    assert readonly.promql_outside(query, ["shop"]) is None
+
+
+@pytest.mark.parametrize("query", OTHERS)
+def test_queries_that_could_read_another_namespace_are_refused(query):
+    assert readonly.promql_outside(query, ["shop"])
+
+
+async def test_scoped_prom_query_never_reaches_prometheus_for_another_namespace(tools, monkeypatch):
+    asked = []
+
+    class Client:
+        def __init__(self, **kw): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def get(self, url, params=None):
+            asked.append(params["query"])
+            return SimpleNamespace(json=lambda: {"status": "success", "data": {"result": []}}, text="")
+    monkeypatch.setattr(readonly.httpx, "AsyncClient", Client)
+    scoped, _ = tools(["shop"])
+    assert "only read metrics of namespace(s) shop" in (await scoped.call("prom_query", {"promql": 'up{namespace="demo"}'}))[0]
+    assert asked == []
+    assert (await scoped.call("prom_query", {"promql": 'up{namespace="shop"}'}))[0] == "(empty result)"
+    unscoped, _ = tools(None)
+    await unscoped.call("prom_query", {"promql": "up"})  # one Devon for the whole cluster keeps cluster-wide reads
+    assert asked == ['up{namespace="shop"}', "up"]
+
+
+async def test_the_evidence_packs_own_metric_queries_pass_for_a_scoped_devon(tools, monkeypatch):
+    """agent/evidence.py sends these through the same tool, so the guard must not blind the investigation."""
+    from agent import evidence
+    queries = []
+
+    class Reg:
+        async def call(self, name, args):
+            if name == "prom_query":
+                queries.append(args["promql"])
+            return "", 0.0
+    inc = {"id": 1, "namespace": "shop", "workload": "api", "created": 0}
+    kube = SimpleNamespace(pods=lambda ns: [])
+    repo = SimpleNamespace(list_files=lambda sub: [], read=lambda p: "")
+    await evidence.collect(inc, Reg(), kube, repo, "apps", "- [watch] OOMKilled: x\n- [alert] PersistentVolumeFillingUp: y", [])
+    assert len(queries) == 2 and all(readonly.promql_outside(q, ["shop"]) is None for q in queries)

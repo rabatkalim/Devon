@@ -96,6 +96,35 @@ def removed_probes(old: dict, new: dict) -> list[str]:
     return out
 
 
+def probe_commands(old: dict, new: dict) -> list[str]:
+    """A fix may repair a probe's path, port or timing, never make it run a command: `exec` is arbitrary
+    code in the container, and like a changed `command` it would run in the sandbox (check 7) before a
+    person has seen it. An existing exec probe may stay as it is or be replaced by another kind."""
+    out = []
+    before = _containers(old)
+    for name, c in _containers(new).items():
+        for probe in PROBES:
+            now = (c.get(probe) or {}).get("exec") if isinstance(c.get(probe), dict) else None
+            was = ((before.get(name) or {}).get(probe) or {}).get("exec")
+            if now is not None and now != was:
+                out.append(f"sets a command in the {probe} of container '{name}': a fix may not make a probe run a command")
+    return out
+
+
+def duplicates(text: str) -> list[str]:
+    """Objects a file defines more than once. Only the last copy would be compared with the old file, so an
+    earlier one could carry any change past this check."""
+    seen, out = set(), []
+    for d in yaml.safe_load_all(text):
+        if not isinstance(d, dict):
+            continue
+        key = (d.get("kind") or "?", (d.get("metadata") or {}).get("name", ""))
+        if key in seen and f"{key[0]}/{key[1]}" not in out:
+            out.append(f"{key[0]}/{key[1]}")
+        seen.add(key)
+    return out
+
+
 def image_repository(image) -> str:
     """'registry:5000/team/app:1.2@sha256:...' -> 'registry:5000/team/app'."""
     name = str(image or "").split("@", 1)[0]
@@ -173,8 +202,12 @@ def check_fix(old_files: dict[str, str | None], new_files: dict[str, str], apps_
         try:
             new_docs = _docs(new)
             old_docs = _docs(old) if old is not None else {}
+            twice = duplicates(new)
         except yaml.YAMLError as e:
             problems.append(f"{path}: invalid YAML: {e}")
+            continue
+        if twice:
+            problems.append(f"{path}: defines {', '.join(twice)} more than once")
             continue
         if path.endswith("kustomization.yaml") and not path.startswith(f"{apps_path}/network/"):
             problems.append(f"{path}: kustomization changes are only allowed in {apps_path}/network/")
@@ -194,7 +227,8 @@ def check_fix(old_files: dict[str, str | None], new_files: dict[str, str], apps_
                     problems.append(f"{path}: change to {kind}/{key[1]} field '{p}' is outside the fix allowlist")
             if kind in ("Deployment", "StatefulSet"):
                 problems += [f"{path}: {kind}/{key[1]} {m}" for m in
-                             removed_probes(old_docs[key], doc) + changed_image_sources(old_docs[key], doc)]
+                             removed_probes(old_docs[key], doc) + probe_commands(old_docs[key], doc)
+                             + changed_image_sources(old_docs[key], doc)]
             if kind == "PersistentVolumeClaim":
                 try:
                     o = parse_quantity(old_docs[key]["spec"]["resources"]["requests"]["storage"])
