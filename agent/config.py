@@ -79,6 +79,8 @@ class Settings(BaseSettings):
     agent_port: int = 8088
     # Address people use to open the scoreboard, for links in messages and PRs. Empty = http://<hostname>:<port>.
     public_url: str = ""
+    # Other Devons' scoreboard URLs for the fleet view (/fleet), comma separated. This Devon is always shown.
+    fleet_peers: Annotated[list[str], NoDecode] = []
     db_path: Path = ROOT / ".work/devon.db"
     debounce_s: int = 30
     verify_window_s: int = 180
@@ -95,7 +97,7 @@ class Settings(BaseSettings):
     policies_dir: Path = ROOT / "infra/policies"
     bin_dir: Path = ROOT / ".work/bin"
 
-    @field_validator("watch_namespaces", "telegram_approvers", "probes", mode="before")
+    @field_validator("watch_namespaces", "telegram_approvers", "probes", "fleet_peers", mode="before")
     @classmethod
     def _split_csv(cls, v):
         if isinstance(v, str):

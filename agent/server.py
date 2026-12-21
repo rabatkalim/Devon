@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from pathlib import Path
+
+import httpx
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
@@ -15,6 +18,8 @@ from agent.store import TERMINAL
 
 log = logging.getLogger("devon.server")
 SCOREBOARD = Path(__file__).resolve().parent.parent / "scoreboard" / "index.html"
+FLEET = SCOREBOARD.with_name("fleet.html")
+OPEN_LIMIT = 10  # open incidents listed per Devon in the fleet view
 
 
 class Decision(BaseModel):
@@ -132,6 +137,36 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
             "mode": getattr(manager, "mode", None) or getattr(settings, "devon_mode", "notrust"),
             "actions_enabled": bool(getattr(settings, "actions_enabled", False)),
         }
+
+    def fleet_entry(url: str, health: dict, data: dict) -> dict:
+        items = data.get("incidents") or []
+        return {"url": url, "ok": True, "name": health.get("name"), "namespaces": health.get("namespaces") or [],
+                "mode": health.get("mode"), "stats": data.get("stats") or {},
+                "open": [{k: i.get(k) for k in ("id", "workload", "state", "severity", "title", "created", "root_cause")}
+                         for i in items if i.get("state") not in TERMINAL][:OPEN_LIMIT]}
+
+    async def peer(c: httpx.AsyncClient, url: str) -> dict:
+        try:
+            h, d = await asyncio.gather(c.get(f"{url}/api/health"), c.get(f"{url}/api/incidents", params={"limit": 50}))
+            h.raise_for_status()
+            d.raise_for_status()
+            return fleet_entry(url, h.json(), d.json())
+        except Exception as e:  # one Devon being down must not break the page
+            return {"url": url, "ok": False, "error": f"{type(e).__name__}: {str(e)[:200]}"}
+
+    @app.get("/api/fleet")
+    async def fleet():
+        """Every Devon in FLEET_PEERS plus this one. Fetched here, not by the browser, so the page
+        needs no CORS and the peers' in-cluster addresses don't have to be reachable from a laptop."""
+        own = fleet_entry(getattr(settings, "public_url", "") or "", await healthz(), await incidents(limit=50))
+        peers = [u.rstrip("/") for u in getattr(settings, "fleet_peers", []) or []]
+        async with httpx.AsyncClient(timeout=3) as c:
+            others = await asyncio.gather(*(peer(c, u) for u in peers))
+        return {"devons": [own, *others]}
+
+    @app.get("/fleet")
+    async def fleet_page():
+        return FileResponse(FLEET)
 
     @app.get("/")
     async def board():

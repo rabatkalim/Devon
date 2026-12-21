@@ -1,0 +1,5 @@
+{{ include "devon.name" . }} watches namespace {{ .Values.watchNamespace }} with a Role there only.
+
+  Scoreboard:     kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "devon.fullname" . }} 8088:{{ .Values.service.port }}
+  Alert webhook:  http://{{ include "devon.fullname" . }}.{{ .Release.Namespace }}:{{ .Values.service.port }}/alerts
+  Secrets:        kubectl -n {{ .Release.Namespace }} get secret {{ include "devon.secret" . }}   (LLM_API_KEY, GITHUB_TOKEN, TELEGRAM_BOT_TOKEN)
