@@ -105,7 +105,10 @@ A typical incident is **one call of about 4–5K tokens**; the scoreboard API re
 - The agent uses two Kubernetes identities (`infra/rbac/agent.yaml`). `devon-agent` is read-only (no Secrets) and is the only one the LLM's tools use. `devon-gate` can write in the `demo` namespace, but is only ever used with `--dry-run=server`.
 - The agent changes the cluster through a PR in the gitops repo; the only exception is the cluster actions described below, which are off by default. By default (`DEVON_MODE=notrust`) a human approves every PR. In Trust mode (`DEVON_MODE=trust`) Devon still opens the PR, then merges it itself only if the gate passed, the blast radius is known and deletes nothing, risk is low, confidence is at least `TRUST_MIN_CONFIDENCE`, no human rejected an earlier fix for the incident, and fewer than `TRUST_MAX_AUTO_PER_HOUR` fixes were applied automatically in the last hour (`agent/trust.py`). Anything else goes to a human with the reason, and the PR and postmortem say when no human approved. Postmortems are committed directly, but only under `runbooks/`, which ArgoCD doesn't sync.
 - With `ACTIONS_ENABLED=true` (off by default) Devon may also fix a problem that lives in runtime state and not in git, with one of three fixed actions: delete one stuck pod of the incident's workload, delete a failed Job, or delete evicted pods. Every action the model proposes is checked in plain code against a fresh snapshot (`agent/actions.py`): watched namespaces only, controller-owned pods only, never the last ready replica, never a PVC. Actions run as `devon-actor`, after approval in NoTrust mode, and are limited by `MAX_ACTIONS_PER_HOUR`.
-- Every proposed change is diffed field by field against an allowlist (`agent/gate/allowlist.py`); anything else never reaches a human.
+- Every proposed change is diffed field by field against an allowlist (`agent/gate/allowlist.py`); anything else never reaches a human. Fix paths must be plain relative paths, a network kustomization may only list NetworkPolicy files the same fix creates, and on the rendered output a fix may only add or remove NetworkPolicies.
+- With `SIMULATE=true` (off by default) each fix is first tried in two throwaway namespaces, the current manifests and the fixed ones side by side (`agent/simulate.py`): the problem must reproduce and the fix must remove it, or the result goes back to the model. This runs as `devon-sim`, which a built-in ValidatingAdmissionPolicy (`infra/rbac/sim.yaml`) confines to `devon-sim-*` namespaces; the agent refuses to simulate if that policy isn't in force. In Trust mode a fix is applied automatically only if the sandbox proved it.
+- In the cluster (`./run.sh --in-cluster`, Helm chart `deploy/devon`) there is one Devon per namespace, each with Roles in its own namespace only (and read access to its own ArgoCD Application): no ClusterRole, no Secrets.
+- `API_TOKEN` protects approve, reject and clear on the scoreboard, and `WEBHOOK_TOKEN` protects the alert webhook. Both are empty by default (fine on a laptop; the agent warns); set them before the page is reachable from other machines.
 - Logs and events are passed to the model as data, and the model's tools cannot write.
 
 ## LLM setup
@@ -132,9 +135,10 @@ Switch by changing `LLM_BASE_URL`, `LLM_API_KEY` and the model names in `.env`.
 ## Known limits
 
 - **PVC filling up** is in the catalog but refuses to run on kind's default `local-path` storage: it has no quota, so it would fill the laptop's disk. It needs a CSI driver with volume stats (e.g. `csi-driver-host-path`).
-- **Approvals from the scoreboard** have no authentication. Fine on a laptop; put it behind auth anywhere else.
+- **Approvals from the scoreboard** need `API_TOKEN` only when it is set; it is empty by default.
 - **ArgoCD polls git every 20 s**, so a merged fix takes up to ~30 s to apply.
-- The kubeconfig tokens expire after 7 days; run `make kubeconfigs`.
+- The kubeconfig tokens expire after 7 days; run `make kubeconfigs`. The agent warns a day ahead and `/api/health` shows the hours left.
+- **Simulation** needs namespace create/delete (cluster-level), so the per-namespace Helm chart doesn't include it; use a laptop Devon for `SIMULATE=true`. PVC fixes are not simulated.
 - The demo uses NodePorts 30000, 30090, 30093 and 30443. On a shared cluster, check they're free first.
 
 ## Design docs
