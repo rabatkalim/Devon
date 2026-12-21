@@ -76,3 +76,10 @@ def test_blast_radius_reports_restarts():
     new = old.replace("512Mi", "1Gi")
     assert blast_radius(old, new) == ["rolling restart of Deployment/api (1 pod)"]
     assert blast_radius(old, old) == ["no live objects change"]
+
+
+def test_removing_a_probe_is_blocked():
+    no_probe = DEPLOY.replace("          livenessProbe:\n            httpGet: { path: /healthz, port: http }\n", "")
+    assert "livenessProbe" not in no_probe
+    problems = check_fix({"apps/api/deployment.yaml": DEPLOY}, {"apps/api/deployment.yaml": no_probe})
+    assert any("removes the livenessProbe" in p for p in problems)
