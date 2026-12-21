@@ -1,8 +1,10 @@
-# Two identities for the agent.
+# The agent's identities.
 #   devon-agent: read-only, used for everything the LLM can trigger. No Secrets.
 #   devon-gate:  write verbs in the demo namespace, used ONLY by the validation
 #                gate with `kubectl apply --dry-run=server` (server-side dry run
 #                needs the same verbs as a real apply). Never handed to the LLM.
+#   devon-actor: delete pods and Jobs in the demo namespace, nothing else. Used only
+#                for cluster actions that passed agent/actions.py (ACTIONS_ENABLED=true).
 apiVersion: v1
 kind: Namespace
 metadata: { name: devon-system }
@@ -77,3 +79,24 @@ kind: RoleBinding
 metadata: { name: devon-gate-dryrun, namespace: demo }
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: devon-gate-dryrun }
 subjects: [{ kind: ServiceAccount, name: devon-gate, namespace: devon-system }]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: devon-actor, namespace: devon-system }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: devon-actor, namespace: demo }
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, delete]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: devon-actor, namespace: demo }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: devon-actor }
+subjects: [{ kind: ServiceAccount, name: devon-actor, namespace: devon-system }]

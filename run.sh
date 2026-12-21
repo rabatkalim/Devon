@@ -56,8 +56,16 @@ if [ ! -x .work/bin/kubeconform ]; then
 fi
 
 step "images"
-docker image inspect devon-demo:1.0.0 >/dev/null 2>&1 || docker build -q -t devon-demo:1.0.0 --build-arg APP_VERSION=1.0.0 demo-app
-docker image inspect devon-demo:1.1.0 >/dev/null 2>&1 || docker build -q -t devon-demo:1.1.0 --build-arg APP_VERSION=1.1.0 --build-arg BUGGY=1 demo-app
+# Rebuild when demo-app/ changed since the image was built (the hash is stored as an image label).
+APP_HASH=$(cat demo-app/Dockerfile demo-app/app.py | sha256sum | cut -c1-12)
+build_demo() {
+  local tag=$1; shift
+  local have
+  have=$(docker image inspect -f '{{index .Config.Labels "devon.app-hash"}}' "$tag" 2>/dev/null || true)
+  [ "$have" = "$APP_HASH" ] || docker build -q --label "devon.app-hash=$APP_HASH" -t "$tag" "$@" demo-app >/dev/null
+}
+build_demo devon-demo:1.0.0 --build-arg APP_VERSION=1.0.0
+build_demo devon-demo:1.1.0 --build-arg APP_VERSION=1.1.0 --build-arg BUGGY=1
 docker image inspect redis:7.2.0 >/dev/null 2>&1 || docker pull -q redis:7.2.0
 PLATFORM=$(docker version -f '{{.Server.Os}}/{{.Server.Arch}}')
 if [[ "$CTX" == kind-* ]] && command -v kind >/dev/null; then
