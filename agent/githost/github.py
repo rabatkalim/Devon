@@ -1,5 +1,5 @@
 """GitHost interface + GitHub implementation. A Gitea implementation only needs the
-same three methods (Gitea's API mirrors GitHub's for these calls)."""
+same methods (Gitea's API mirrors GitHub's for these calls)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,9 @@ class GitHost(Protocol):
     async def open_pr(self, branch: str, title: str, body: str) -> tuple[int, str]: ...
     async def merge_pr(self, number: int, title: str, head_sha: str) -> str: ...
     async def close_pr(self, number: int, comment: str = "") -> None: ...
-    async def comment(self, number: int, body: str) -> None: ...
+    async def comment(self, number: int, body: str) -> str | None: ...
+    async def list_prs(self) -> list[dict]: ...
+    async def set_status(self, sha: str, state: str, description: str, context: str, url: str = "") -> None: ...
 
 
 class GitHubHost:
@@ -37,8 +39,21 @@ class GitHubHost:
                               json={"merge_method": "squash", "commit_title": title, "sha": head_sha})
         return res["sha"]
 
-    async def comment(self, number: int, body: str) -> None:
-        await self._req("POST", f"/issues/{number}/comments", json={"body": body})
+    async def comment(self, number: int, body: str) -> str:
+        return (await self._req("POST", f"/issues/{number}/comments", json={"body": body})).get("html_url", "")
+
+    async def list_prs(self) -> list[dict]:
+        """Open pull requests against the deployed branch (the 50 most recently updated)."""
+        prs = await self._req("GET", "/pulls", params={"state": "open", "base": self.base, "sort": "updated",
+                                                       "direction": "desc", "per_page": 50})
+        return [{"number": p["number"], "title": p["title"], "url": p["html_url"], "draft": bool(p.get("draft")),
+                 "author": (p.get("user") or {}).get("login", ""), "head_sha": p["head"]["sha"],
+                 # A deleted fork has no repo: treat it as a fork.
+                 "fork": ((p["head"].get("repo") or {}).get("full_name") or "").lower() != self.repo.lower()} for p in prs]
+
+    async def set_status(self, sha: str, state: str, description: str, context: str, url: str = "") -> None:
+        body = {"state": state, "description": description[:140], "context": context}
+        await self._req("POST", f"/statuses/{sha}", json=body | ({"target_url": url} if url else {}))
 
     async def close_pr(self, number: int, comment: str = "") -> None:
         if comment:

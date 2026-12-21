@@ -113,6 +113,9 @@ class Settings(BaseSettings):
     sim_window_s: int = Field(90, ge=20)    # longest a sandbox run waits for both answers
     sim_healthy_s: int = Field(30, ge=5)    # the fix must stay healthy this long in the sandbox
     sim_max_age_s: int = Field(600, ge=60)  # sandboxes older than this are orphans and get deleted
+    # Pre-merge check (agent/premerge.py): test developers' open pull requests in the same sandbox.
+    premerge: bool = False
+    premerge_poll_s: int = Field(15, ge=5)
     policies_dir: Path = ROOT / "infra/policies"
     bin_dir: Path = ROOT / ".work/bin"
 

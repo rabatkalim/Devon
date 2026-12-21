@@ -6,6 +6,7 @@
   devon-chaos inject port-rename # harder: cause in one file, symptom on another workload, fix in a third
   devon-chaos barrage            # one fault per workload, at once
   devon-chaos reset              # restore apps/ to the `baseline` tag (new commit, history kept)
+  devon-chaos propose memory-100    # open a developer's PR (not merged), for the pre-merge check
   devon-chaos status
   devon-chaos add-shop           # add the second namespace (shop/) to the gitops repo, for devon-shop
 """
@@ -18,9 +19,11 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 
 from agent.config import ROOT, get_settings
+from agent.githost.github import GitHubHost
 from agent.gitrepo import GitRepo
 
 NETPOL = """apiVersion: networking.k8s.io/v1
@@ -117,6 +120,18 @@ FAULTS: dict[str, Fault] = {
                             [("shop/storefront/deployment.yaml", "image: devon-demo:1.0.0", "image: devon-demo:1.0.3")],
                             expected="tag does not exist -> back to 1.0.0", fix_class="image", app="shop"),
 }
+# Changes a developer proposes in a PR instead of pushing to main (PREMERGE=true). memory-100 is the oom-limit
+# mistake with other numbers, so nothing can recognise it by its text; memory-256 is a sound version of it.
+PROPOSALS: dict[str, Fault] = {
+    "memory-100": Fault("api", "api: right-size memory after the traffic review",
+                        [("apps/api/deployment.yaml",
+                          "requests: { cpu: 50m, memory: 128Mi }\n            limits: { memory: 512Mi }",
+                          "requests: { cpu: 50m, memory: 80Mi }\n            limits: { memory: 100Mi }")],
+                        expected="limit below usage (~120Mi) -> the check fails", fix_class="resources"),
+    "memory-256": Fault("api", "api: lower the memory limit to 256Mi",
+                        [("apps/api/deployment.yaml", "limits: { memory: 512Mi }", "limits: { memory: 256Mi }")],
+                        expected="enough memory -> the check passes", fix_class="resources"),
+}
 BARRAGE = ["oom-limit", "frontend-bad-image", "redis-bad-image"]
 SHOP_SEED = ROOT / "infra/gitops-seed/shop"
 
@@ -184,6 +199,24 @@ async def apply(names: list[str], force: bool) -> None:
     await r.git("push", "-q", "origin", f"HEAD:{r.branch}")
     for app in dict.fromkeys(FAULTS[n].app for n in names):
         refresh_argocd(app)
+
+
+async def propose(name: str) -> None:
+    """Open a PR with the change, as a developer would. Nothing is merged."""
+    s, f = get_settings(), PROPOSALS[name]
+    r = repo()
+    await r.sync()
+    files = {}
+    for path, old, new in f.edits:
+        text = files.get(path) or r.read(path)
+        if old not in text:
+            sys.exit(f"{name}: expected text not found in {path}; is a fault still active? Run `devon-chaos reset`.")
+        files[path] = text.replace(old, new, 1)
+    branch = f"dev/{name}-{int(time.time())}"
+    await r.commit_branch(branch, files, f.message)
+    host = GitHubHost(s.gitops_repo, r.token, s.gitops_branch)
+    _, url = await host.open_pr(branch, f.message, "Saves node capacity.")
+    print(f"opened {url} ({f.expected})")
 
 
 def unwedge() -> None:
@@ -261,6 +294,7 @@ def main() -> None:
     inj = sub.add_parser("inject")
     inj.add_argument("faults", nargs="+", choices=sorted(FAULTS))
     inj.add_argument("--force", action="store_true")
+    sub.add_parser("propose").add_argument("change", choices=sorted(PROPOSALS))
     sub.add_parser("barrage")
     sub.add_parser("reset")
     sub.add_parser("status")
@@ -271,6 +305,8 @@ def main() -> None:
             print(f"{n:20s} {f.workload:9s} {f.fix_class:14s} {f.expected or f.needs}")
     elif a.cmd == "inject":
         asyncio.run(apply(a.faults, a.force))
+    elif a.cmd == "propose":
+        asyncio.run(propose(a.change))
     elif a.cmd == "barrage":
         asyncio.run(apply(BARRAGE, False))
     elif a.cmd == "reset":

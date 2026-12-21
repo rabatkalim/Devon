@@ -35,9 +35,10 @@ Known gaps: `run.sh` hasn't had a full run against a cluster yet. Set `API_TOKEN
 | D. One Devon per namespace (A2-3, D2-2..D2-6, F-5) | `./run.sh --in-cluster`, `make shop` to add `shop/` to the gitops repo | `deploy/devon`, `Dockerfile`, `infra/gitops-seed/shop`, `/` (choose a Devon) |
 | E. Eval (A2-4) | `make eval RUNS=3` | `tests/eval/harness.py` |
 | Extra agents for important incidents | `MULTI_AGENT=true` | `agent/review.py`: a blind diagnostician and a skeptic; plain code judges. Not yet run with a real model |
+| Immunity: check developers' PRs before merge | `PREMERGE=true`, needs the same identity as the simulation, plus *Commit statuses* write on the token | `agent/premerge.py`, `devon-chaos propose`, scoreboard list |
 | Hardening | `API_TOKEN`, `WEBHOOK_TOKEN` | Gate path checks, git recovery, orphan-PR closing, retry after Devon's own failures |
 
-Not yet run live: the simulation and the in-cluster Devons need a cluster run; the eval needs the real GitHub token (P1).
+Not yet run live: the pre-merge check, the simulation and the in-cluster Devons need a cluster run; the eval needs the real GitHub token (P1).
 
 ---
 

@@ -94,6 +94,7 @@ flowchart LR
 | Read-only tools | `agent/tools/readonly.py`, `registry.py` | `k8s_get`, `k8s_events`, `k8s_logs`, `prom_query`, `git_log`, `git_show`, `read_manifest`, `argocd_status`, `runbook_search` | Kubernetes API, Prometheus, gitops clone |
 | LLM client | `agent/llm/client.py`, `prompts.py` | OpenAI-compatible calls with JSON output, tool calls and rate-limit backoff | LLM endpoint |
 | Validation gate | `agent/gate/validate.py`, `allowlist.py`, `infra/policies/` | Six checks every fix must pass before a person sees it | Kubernetes API (dry run only), kustomize, kubeconform, kyverno |
+| Pre-merge check | `agent/premerge.py` | With `PREMERGE=true`, runs each open developer PR next to `main` in the sandbox (as `devon-sim`), reports on the PR whether it would break a workload and names a matching past incident. No model call; never merges or edits a PR | sandbox, `devon-gitops`, GitHub |
 | Git clone | `agent/gitrepo.py` | The agent's local clone of `devon-gitops` (`.work/agent-gitops`): read, branch, commit, revert, push | `devon-gitops` |
 | Git host | `agent/githost/github.py` | Opens, merges and closes PRs through the GitHub REST API | GitHub |
 | Notifier | `agent/notify/telegram.py`, `base.py` | Progress updates and the approval card. Approve / Reject / Explain buttons; only listed approvers count | Telegram, or the console when Telegram isn't configured |
@@ -344,6 +345,7 @@ The scoreboard's write endpoints need `API_TOKEN` and the alert webhook needs `W
 | `GET` | `/` | The list of Devons when `FLEET_PEERS` is set (also at `/fleet`), otherwise this Devon's board |
 | `GET` | `/board`, `/d/<key>/` | This Devon's board; the board of another Devon in `FLEET_PEERS`. `<key>` comes from its URL, e.g. `devon-shop` |
 | `GET`, `POST` | `/d/<key>/api/...` | Passes the board's own calls (a fixed list, `PEER_PATHS`) to that Devon, because its address is inside the cluster. The other Devon checks its own `API_TOKEN` |
+| `GET` | `/api/premerge` | Latest pre-merge result of each developer pull request |
 | `GET` | `/api/overview?hours=24` | Overview page: problems that started in the period, by outcome and cause, with median fix and approval times, the period before it, and what needs a person now |
 | `GET` | `/api/incidents/{id}` | Detail: diagnosis, fix, gate, signals, steps |
 | `POST` | `/api/incidents/{id}/approve` · `/reject` · `/explain` | Web approvals |

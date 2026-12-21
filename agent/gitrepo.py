@@ -169,6 +169,41 @@ class GitRepo:
             raise GitError("path escapes repo")
         return p
 
+    async def export_merge(self, number: int, head_sha: str, sub: str, main_dir: Path, pr_dir: Path) -> dict:
+        """Write `sub`/ from the remote branch, and from that branch with pull request `number` merged in, to two
+        folders. Works on git objects only: the checkout never sees the pull request. Returns the tree ids."""
+        from agent.premerge import extract
+        if not SHA_RE.fullmatch(head_sha):
+            raise GitError("invalid head sha")
+        async with self.lock:
+            await self.git("fetch", "-q", "origin", self.branch, f"+refs/pull/{int(number)}/head:refs/devon/pr-{int(number)}")
+            head = (await self.git("rev-parse", f"refs/devon/pr-{int(number)}")).strip()
+            if head != head_sha:
+                raise GitError("the pull request changed while it was being read")
+            base = (await self.git("rev-parse", f"origin/{self.branch}")).strip()
+            rc, out = await self._raw("merge-tree", "--write-tree", base, head)
+            if rc not in (0, 1):
+                raise GitError(f"git merge-tree failed: {out.decode(errors='replace')[:300]}")
+            main_tree = (await self.git("rev-parse", f"{base}:{sub}")).strip()
+            if rc == 1:
+                return {"conflict": True, "main": main_tree, "pr": "conflict"}
+            merged = out.decode().split()[0]
+            pr_tree = (await self.git("rev-parse", f"{merged}:{sub}")).strip()
+            for tree, dest in ((base, main_dir), (merged, pr_dir)):
+                rc, data = await self._raw("archive", "--format=tar", tree, sub)
+                if rc != 0:
+                    raise GitError(f"git archive failed: {data.decode(errors='replace')[:300]}")
+                extract(data, dest)
+            return {"conflict": False, "main": main_tree, "pr": pr_tree}
+
+    async def _raw(self, *args: str) -> tuple[int, bytes]:
+        """Exit code and unmixed stdout, for output that is data. Local commands only (no credentials)."""
+        proc = await asyncio.create_subprocess_exec(
+            "git", *args, cwd=str(self.dir), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            env={"GIT_TERMINAL_PROMPT": "0", "PATH": "/usr/bin:/bin:/usr/local/bin", "HOME": str(self.dir.parent)})
+        out, err = await proc.communicate()
+        return proc.returncode, out or (err if proc.returncode else b"")
+
     # --- write operations (only used after validation / approval) ----------
     async def commit_branch(self, branch: str, files: dict[str, str], message: str, base: str | None = None) -> str:
         """Create `branch` from the investigated revision (default origin/main) and push it. Returns sha.
