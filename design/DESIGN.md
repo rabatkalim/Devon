@@ -89,6 +89,7 @@ flowchart LR
 | Incident manager | `agent/manager.py` | Groups signals into incidents and drives each one through the state machine | all agent parts |
 | Store | `agent/store.py` | SQLite: incidents, transitions, signals, steps, token use | manager, verifier, web |
 | Evidence pack | `agent/evidence.py` | Gathers the facts almost every investigation needs, without the model | read-only tools |
+| Memory | `agent/history.py` | Similar finished incidents of the namespace, with the fixes tried and how they ended; a hint for each investigation, never read by a check or the blind second opinion | SQLite |
 | Read-only tools | `agent/tools/readonly.py`, `registry.py` | `k8s_get`, `k8s_events`, `k8s_logs`, `prom_query`, `git_log`, `git_show`, `read_manifest`, `argocd_status`, `runbook_search` | Kubernetes API, Prometheus, gitops clone |
 | LLM client | `agent/llm/client.py`, `prompts.py` | OpenAI-compatible calls with JSON output, tool calls and rate-limit backoff | LLM endpoint |
 | Validation gate | `agent/gate/validate.py`, `allowlist.py`, `infra/policies/` | Six checks every fix must pass before a person sees it | Kubernetes API (dry run only), kustomize, kubeconform, kyverno |
@@ -221,6 +222,7 @@ If the symptom is still there after the fix (2 bad checks in a row), the agent p
 | Diagnosis + fix | **1**, plus 1 per follow-up tool call the model asks for (at most `MAX_TOOL_CALLS`, default 3) |
 | The fix fails the gate | +1: the `FIXER` prompt corrects it |
 | Rejected by a person | +1: a new investigation that includes the reason |
+| Trust mode is about to apply a simple fix by itself | +1: the blind second opinion |
 | Postmortem | 0, built from the incident record |
 | Explain button | 1 per press |
 
@@ -229,7 +231,7 @@ The model only ever sees text and asks for tool calls; the agent runs them, and 
 | | Hackathon | Closed network |
 |---|---|---|
 | Endpoint | Groq, `https://api.groq.com/openai/v1` | Ollama, `http://ollama:11434/v1` |
-| Models | `openai/gpt-oss-20b` (investigation), `qwen/qwen3.8-27b` (explanations) | `gpt-oss:20b` for both |
+| Models | `openai/gpt-oss-20b` (investigation), `qwen/qwen3.8-27b` (explanations, blind second opinion) | `gpt-oss:20b` for both |
 
 Switching is `LLM_BASE_URL`, `LLM_API_KEY` and the model names in `.env`.
 
@@ -252,6 +254,8 @@ Every proposed fix runs these checks in order. Any failure means no PR; the fail
 Fix paths must be plain relative paths (no `..`), checked before anything is written. A kustomization in `apps/network/` may only add local files that the same fix creates, and on the rendered output a fix may only create or delete NetworkPolicies (plus a generator-renamed ConfigMap).
 
 Extra limits outside the gate: confidence below `MIN_CONFIDENCE` (0.7) escalates instead of proposing a fix, and the agent opens at most `MAX_PRS_PER_HOUR` (5) PRs.
+
+**Blind second opinion (Trust mode, simple fixes only).** When every other Trust check has passed, `agent/second_opinion.py` sends the same evidence pack to `MODEL_FAST` in a fresh call that is told nothing about the first diagnosis. Plain code then requires the same suspect commit and fix class (or, for a cluster action, the same stuck pod, no suspect commit and no manifest fix). After the call Devon checks again: Trust is still on, the hourly limit isn't reached, and neither this workload's manifests (or a kustomization) nor the target pod changed meanwhile. The research behind it, and its limits, are in the [README](../README.md#research-basis).
 
 ---
 
@@ -282,7 +286,7 @@ flowchart TB
 | The model | Ask for read-only tool calls; propose file contents | Run anything itself, write anywhere, read Secrets |
 | `devon-agent` (Kubernetes) | Read pods, logs, events, workloads, network policies, ArgoCD apps, monitoring objects; call services through the proxy | Write anything; read Secrets |
 | `devon-gate` (Kubernetes) | Server-side dry runs in `demo` | Is never used without `--dry-run=server` |
-| The agent (GitHub token) | Push `devon/incident-*` branches, open/merge/close PRs, push reverts of its own merges and postmortems under `runbooks/` to `main` | Merge without an approval in Telegram or on the web page, except in Trust mode for a fix Devon classifies as simple (an exact, Git-confirmed rollback of one small Deployment, both confidence scores ≥ `TRUST_MIN_CONFIDENCE`; see `agent/complexity.py`) |
+| The agent (GitHub token) | Push `devon/incident-*` branches, open/merge/close PRs, push reverts of its own merges and postmortems under `runbooks/` to `main` | Merge without an approval in Telegram or on the web page, except in Trust mode for a fix Devon classifies as simple (an exact, Git-confirmed rollback of one small Deployment, both confidence scores ≥ `TRUST_MIN_CONFIDENCE`, and a matching blind second opinion unless switched off; see `agent/complexity.py`) |
 | ArgoCD | Read `devon-gitops`, apply `apps/` to `demo` (prune + self-heal) | Sync `runbooks/` (outside its path) |
 | Approvers | Approve, reject with a reason, ask for an explanation | When `TELEGRAM_APPROVERS` is empty, anyone in the chat can |
 | `devon-actor` (Kubernetes) | Delete pods and Jobs in the watched namespace, for the fixed cluster actions in `agent/actions.py` | Delete PVCs or anything else; it is off unless `ACTIONS_ENABLED=true` |
@@ -315,6 +319,7 @@ The scoreboard's write endpoints need `API_TOKEN` and the alert webhook needs `W
 | Another commit lands before ArgoCD syncs the fix | Counts the sync if the synced revision contains the fix |
 | `main` moved and the fix PR (branched from the investigated revision) no longer merges | The merge fails and the incident escalates with the PR still open for a person |
 | The model gives no usable confidence score | Escalates with the model's root cause in the note; a fix without a fix confidence is never applied automatically |
+| The blind second opinion disagrees, fails or takes over 2 min | Asks a human; the approval card says why |
 | A kubeconfig token is about to expire | Warns at startup; `/api/health` shows the hours left |
 | The sandbox can't prove a fix | Never asks anyone to approve it; escalates after the attempts run out |
 

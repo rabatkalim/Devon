@@ -73,6 +73,14 @@ class GitRepo:
                                                         stderr=asyncio.subprocess.DEVNULL)
             return await proc.wait() == 0
 
+    async def changed_since(self, base: str, path: str) -> list[str]:
+        """Files under `path` that differ between `base` and the remote branch as it is now."""
+        if not SHA_RE.fullmatch(base) or not PATH_RE.fullmatch(path):
+            raise GitError("invalid revision or path")
+        async with self.lock:
+            await self.git("fetch", "-q", "origin", self.branch)
+            return (await self.git("diff", "--name-only", "--no-renames", base, f"origin/{self.branch}", "--", path)).splitlines()
+
     # --- read operations (used by investigator tools) ----------------------
     async def log(self, path: str = "", n: int = 10) -> str:
         if path and not PATH_RE.match(path):

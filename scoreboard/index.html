@@ -224,6 +224,8 @@ function stepText(s) {
   if (s.kind === "tool") return TOOL[s.name] || `Running ${s.name}`;
   if (s.kind === "evidence") return "Evidence pack assembled";
   if (s.kind === "diagnosis") return "Model diagnosed the incident";
+  if (s.kind === "memory") return `Remembered ${s.name}`;
+  if (s.kind === "second_opinion") return `Blind second opinion ${s.name}`;
   if (s.kind === "gate") return "Validation gate ran";
   if (s.kind === "action") return `Cluster action: ${s.name}`;
   return `${s.kind} · ${s.name}`.replace(/_/g, " ");
@@ -265,6 +267,8 @@ function facts(i) {
     const meter = v == null ? "Unknown" : `<span class="meter ${score < i.trust_min_confidence ? "low" : ""}"><u style="--v:${v}%"></u>${v}%</span>`;
     f.push(`<div class="fact" title="Model estimate. Both scores must meet the Trust threshold of ${esc(i.trust_min_confidence)}."><small>${label}</small>${meter}</div>`);
   }
+  if (i.memory) f.push(`<div class="fact" title="Shown to the model as a hint: what was tried before and how it ended."><small>Memory</small><span>${esc(i.memory)}</span></div>`);
+  if (i.second_opinion) f.push(`<div class="fact" title="Trust mode: a second model call diagnosed the same evidence without seeing the first answer."><small>Blind second opinion</small><span>${esc(i.second_opinion[0].toUpperCase() + i.second_opinion.slice(1))}</span></div>`);
   if (i.fix_class && i.fix_class !== "none") f.push(`<div class="fact"><small>Fix type</small><span>${esc(i.fix_class)}</span></div>`);
   if (i.fix_risk) f.push(`<div class="fact"><small>Risk</small><span>${esc(i.fix_risk)}</span></div>`);
   if (i.detectors?.length) f.push(`<div class="fact"><small>Seen by</small><span>${esc(i.detectors.join(", "))}</span></div>`);
@@ -436,7 +440,7 @@ function renderHealth(ok) {
     const trustOn = health.mode === "trust";
     const m = $("#mode");
     m.hidden = false; m.textContent = trustOn ? "Trust" : "NoTrust"; m.className = `mode ${trustOn ? "trust" : ""}`;
-    m.title = trustOn ? "Trust mode: Devon applies simple, low-risk fixes when both confidence scores qualify. Click to switch it off."
+    m.title = trustOn ? "Trust mode: Devon applies simple, low-risk fixes when both confidence scores and every other Trust check qualify. Click to switch it off."
       : "NoTrust mode: a person approves every fix. Click to switch to Trust.";
   }
   const box = $("#alert");
@@ -465,7 +469,7 @@ async function refresh() {
 $("#clear").addEventListener("click", async () => { $("#clear").disabled = true; await post("/api/incidents/clear"); prev = {}; refresh(); });
 $("#mode").addEventListener("click", async () => {
   const toTrust = health?.mode !== "trust";
-  if (toTrust && !confirm("Switch to Trust mode? Devon will apply simple, low-risk fixes when both confidence scores qualify.")) return;
+  if (toTrust && !confirm("Switch to Trust mode? Devon will apply simple, low-risk fixes when both confidence scores and every other Trust check qualify.")) return;
   try { await authFetch("/api/mode", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({mode: toTrust ? "trust" : "notrust", who: "web"})}); } catch {}
   refresh();
 });

@@ -219,6 +219,9 @@ if [ "$IN_CLUSTER" = 1 ]; then
   [ -n "${LLM_BASE_URL:-}" ] && common+=(--set llm.baseUrl="$LLM_BASE_URL")
   [ -n "${MODEL_FAST:-}" ] && common+=(--set llm.modelFast="$MODEL_FAST")
   [ -n "${MODEL_SMART:-}" ] && common+=(--set llm.modelSmart="$MODEL_SMART")
+  for v in TRUST_MIN_CONFIDENCE TRUST_MAX_AUTO_PER_HOUR TRUST_SECOND_OPINION; do
+    [ -n "${!v:-}" ] && common+=(--set-string "extraEnv.$v=${!v}")
+  done
   RELEASES=()
   while IFS=$'\t' read -r -u 3 ns rel path app probes tgvar port; do
     peers=$(echo "$PLAN" | awk -F'\t' -v me="$rel" '$2 != me {printf "%shttp://%s.devon-system:8088", sep, $2; sep="\\,"}')

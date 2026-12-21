@@ -16,8 +16,8 @@ class Settings(BaseSettings):
     # LLM: any OpenAI-compatible endpoint (Groq now, Ollama on the closed network).
     llm_base_url: str = "https://api.groq.com/openai/v1"
     llm_api_key: str = ""
-    # Free-tier limits are per model, so triage and investigation use different models.
-    model_fast: str = "qwen/qwen3.8-27b"     # triage, explanations, postmortems
+    # Free-tier limits are per model, so the investigation and the blind second opinion use different models.
+    model_fast: str = "qwen/qwen3.8-27b"     # explanations, blind second opinion
     model_smart: str = "openai/gpt-oss-20b"  # investigation and fixes
     llm_reasoning_effort: str = "low"  # gpt-oss only; low keeps hidden reasoning tokens (and rate-limit use) down
     llm_max_concurrency: int = 1  # free-tier rate limits are per minute; parallel calls just collide
@@ -68,6 +68,9 @@ class Settings(BaseSettings):
     devon_mode: Literal["notrust", "trust"] = "notrust"
     trust_min_confidence: float = Field(0.85, ge=0, le=1)
     trust_max_auto_per_hour: int = Field(3, ge=0)
+    # Before an automatic fix, a second model call diagnoses the same evidence without seeing the first
+    # answer; if the two differ, a human decides (agent/second_opinion.py).
+    trust_second_opinion: bool = True
 
     # Cluster actions (agent/actions.py): deleting a wedged pod, a failed Job or evicted pods as
     # devon-actor. Off until the devon-actor identity exists in the cluster.

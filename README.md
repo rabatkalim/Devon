@@ -80,6 +80,7 @@ make scenarios              # every catalog fault end to end (needs `make up` + 
 | Incident manager | `agent/manager.py`, `agent/store.py` | State machine in SQLite. One incident per workload; signals merge into it. |
 | Evidence pack | `agent/evidence.py` | Gathers what an investigation almost always needs (pods, events, logs, recent commits + diffs, ArgoCD, metrics, runbook, manifests) without the model. |
 | LLM | `agent/llm/` | One OpenAI-compatible client. A single call reads the evidence pack and returns triage + diagnosis + fix; tools are there for rare follow-ups. |
+| Memory | `agent/history.py` | Finds similar past incidents and tells the model which fixes worked, were rejected (and why) or didn't help. |
 | Read-only tools | `agent/tools/readonly.py` | `k8s_get`, `k8s_events`, `k8s_logs`, `prom_query`, `git_log`, `git_show`, `read_manifest`, `argocd_status`, `runbook_search`. |
 | Validation gate | `agent/gate/` | Field-level fix allowlist, kustomize render, kubeconform, server-side dry run, policies, blast radius. |
 | Approvals | `agent/notify/` | Telegram bot (inline buttons, approver allowlist) or the scoreboard's web page. |
@@ -94,6 +95,7 @@ make scenarios              # every catalog fault end to end (needs `make up` + 
 | Diagnosis + fix | **1** (plus 1 per follow-up tool the model asks for, at most 3) |
 | Fix fails the validation gate | +1 (FIXER corrects it) |
 | Rejected in Telegram | +1 (re-run with the reason) |
+| Trust mode is about to apply a simple fix by itself | +1: the blind second opinion |
 | Postmortem | 0, built from the incident record |
 | Explain button | 1 per press |
 
@@ -103,7 +105,7 @@ A typical incident is **one call of about 4–5K tokens**; the scoreboard API re
 ### Safety
 
 - The agent uses two Kubernetes identities (`infra/rbac/agent.yaml`). `devon-agent` is read-only (no Secrets) and is the only one the LLM's tools use. `devon-gate` can write in the `demo` namespace, but is only ever used with `--dry-run=server`.
-- The agent changes the cluster through a PR in the gitops repo; the only exception is the cluster actions described below, which are off by default. By default (`DEVON_MODE=notrust`) a human approves every PR. In Trust mode (`DEVON_MODE=trust`) Devon still opens the PR, then merges it itself only if the fix is **simple** and everything else holds (`agent/trust.py`, `agent/complexity.py`). Simple means Devon itself, not the model, classified the rendered change as one small Deployment (1 container, 1 to 3 replicas, no PVC, not Recreate), the edit is an image tag, an HTTP probe path or a memory increase that matches the Kubernetes signals, and Git confirms it is an exact rollback of the latest recent change to that one file. A cluster action is simple only when it deletes one unready pod whose siblings are healthy. Everything else holds as well: the gate passed (and the sandbox proved the fix when `SIMULATE=true`), the blast radius is one object and deletes nothing, risk is low, **both** the diagnosis confidence and the separate fix confidence are at least `TRUST_MIN_CONFIDENCE`, no human rejected an earlier fix for the incident, and fewer than `TRUST_MAX_AUTO_PER_HOUR` fixes were applied automatically in the last hour. The merge is pinned to the PR head that was reviewed. Anything else goes to a human with the reason, and the PR and postmortem say when no human approved. Approvers can switch modes at runtime with `/trust` and `/notrust` in Telegram (`/mode` shows the current one) or the mode toggle on the scoreboard (`POST /api/mode`, needs `API_TOKEN` when set); the team chat is told of every switch, an open Trust incident falls back to a human the moment Trust is switched off, and a restart goes back to `DEVON_MODE`. Postmortems are committed directly, but only under `runbooks/`, which ArgoCD doesn't sync.
+- The agent changes the cluster through a PR in the gitops repo; the only exception is the cluster actions described below, which are off by default. By default (`DEVON_MODE=notrust`) a human approves every PR. In Trust mode (`DEVON_MODE=trust`) Devon still opens the PR, then merges it itself only if the fix is **simple** and everything else holds (`agent/trust.py`, `agent/complexity.py`). Simple means Devon itself, not the model, classified the rendered change as one small Deployment (1 container, 1 to 3 replicas, no PVC, not Recreate), the edit is an image tag, an HTTP probe path or a memory increase that matches the Kubernetes signals, and Git confirms it is an exact rollback of the latest recent change to that one file. A cluster action is simple only when it deletes one unready pod whose siblings are healthy. Everything else holds as well: the gate passed (and the sandbox proved the fix when `SIMULATE=true`), the blast radius is one object and deletes nothing, risk is low, **both** the diagnosis confidence and the separate fix confidence are at least `TRUST_MIN_CONFIDENCE`, no human rejected an earlier fix for the incident, and fewer than `TRUST_MAX_AUTO_PER_HOUR` fixes were applied automatically in the last hour. Last, a [blind second opinion](#research-basis) must name the same cause and type of fix. The merge is pinned to the PR head that was reviewed. Anything else goes to a human with the reason, and the PR and postmortem say when no human approved. Approvers can switch modes at runtime with `/trust` and `/notrust` in Telegram (`/mode` shows the current one) or the mode toggle on the scoreboard (`POST /api/mode`, needs `API_TOKEN` when set); the team chat is told of every switch, an open Trust incident falls back to a human the moment Trust is switched off, and a restart goes back to `DEVON_MODE`. Postmortems are committed directly, but only under `runbooks/`, which ArgoCD doesn't sync.
 - With `ACTIONS_ENABLED=true` (off by default) Devon may also fix a problem that lives in runtime state and not in git, with one of three fixed actions: delete one stuck pod of the incident's workload, delete a failed Job, or delete evicted pods. Every action the model proposes is checked in plain code against a fresh snapshot (`agent/actions.py`): watched namespaces only, controller-owned pods only, never the last ready replica, never a PVC. Actions run as `devon-actor`, after approval in NoTrust mode, and are limited by `MAX_ACTIONS_PER_HOUR`. `devon-actor` (`infra/rbac/agent.yaml`) may only get, list and delete pods and Jobs in `demo`. To see one in action: `uv run devon-chaos inject wedge` wedges one api pod (its workers stop and `/ready` fails while `/healthz` keeps liveness green), and the fix is deleting that pod. `devon-chaos reset` clears a wedge Devon didn't.
 - Every proposed change is diffed field by field against an allowlist (`agent/gate/allowlist.py`); anything else never reaches a human. Fix paths must be plain relative paths, a network kustomization may only list NetworkPolicy files the same fix creates, and on the rendered output a fix may only add or remove NetworkPolicies.
 - With `SIMULATE=true` (off by default) each fix is first tried in two throwaway namespaces, the current manifests and the fixed ones side by side (`agent/simulate.py`): the problem must reproduce and the fix must remove it, or the result goes back to the model. This runs as `devon-sim`, which a built-in ValidatingAdmissionPolicy (`infra/rbac/sim.yaml`) confines to `devon-sim-*` namespaces; the agent refuses to simulate if that policy isn't in force. In Trust mode a fix is applied automatically only if the sandbox proved it.
@@ -111,17 +113,48 @@ A typical incident is **one call of about 4–5K tokens**; the scoreboard API re
 - `API_TOKEN` protects approve, reject and clear on the scoreboard, and `WEBHOOK_TOKEN` protects the alert webhook. Both are empty by default (fine on a laptop; the agent warns); set them before the page is reachable from other machines.
 - Logs and events are passed to the model as data, and the model's tools cannot write.
 
+## Memory: learning from past incidents
+
+Before each investigation, Devon looks in its own incident history (SQLite) for finished incidents in the same namespace that share a symptom, the same workload first. The model gets up to three, each with its latest fixes and how they ended: **worked**, **rejected by a human** (with the reason), or **didn't help**. This costs no extra model call.
+
+- **It is a hint, not a permission.** No check reads it: a fix that worked before goes through the same gate, levels and approvals.
+- **The blind second opinion doesn't get it**, because past diagnoses are Devon's own earlier answers.
+- **Postmortems** are still committed to `runbooks/postmortems/` for people. The model can search them with `runbook_search`, but they no longer push the team's runbook out of the evidence.
+- The history lives in Devon's database (`DB_PATH`), so deleting that file erases it.
+
+## Research basis
+
+Trust mode's last check is inspired by a peer-reviewed study:
+
+> Kumaran, D., Fleming, S. M., Markeeva, L., et al. **Competing Biases underlie Overconfidence and Underconfidence in LLMs.** *Nature Machine Intelligence* 8, 614–627 (2026). [doi:10.1038/s42256-026-01217-9](https://doi.org/10.1038/s42256-026-01217-9) ([2025 preprint](https://arxiv.org/abs/2507.03120))
+
+**What it found.** A model that can see its own earlier answer becomes more confident in it and rarely changes its mind. In the preprint, models changed their answer 13.1% of the time when they could see it and 32.5% when it was hidden.
+
+**Why it matters here.** Devon's model rates its confidence in the same reply as its diagnosis, so it grades an answer it can see. Trust mode relies on that score to act without a human.
+
+**What Devon does.** Just before an automatic fix, a separate call (`MODEL_FAST`) diagnoses the same evidence pack and is told nothing about the first diagnosis, fix or score. Plain code compares the suspect commit and the type of fix, or the stuck pod for a cluster action (`agent/second_opinion.py`). If they differ, or the call fails, a human decides and the approval card says why. It can only stop an automatic fix, never allow one.
+
+Whether it runs depends on the complexity level:
+
+| Level | Second opinion | Decision |
+|---|---|---|
+| Simple | Yes, in Trust mode, once every other check has passed | Automatic only if both answers match |
+| Moderate, Complex | No, a human reviews it anyway | Human approval |
+| Unsupported: no safe fix, so no level is assigned (code bug, unknown cause) | No, there is no fix to apply | Escalated to an engineer |
+
+**Limits.** The study used question answering, not Kubernetes incidents, and measured confidence from the model's internals rather than a number it writes. Our second call can also use a different model (`MODEL_FAST`, different from `MODEL_SMART` by default), which the study did not test. Two models can also agree and both be wrong, so the other safeguards still apply: the hourly limit, and for PR fixes the validation gate and automatic revert. Switch it off with `TRUST_SECOND_OPINION=false`.
+
 ## LLM setup
 
 | | Hackathon | Closed network |
 |---|---|---|
 | Endpoint | Groq · `https://api.groq.com/openai/v1` | Ollama · `http://ollama:11434/v1` |
 | Investigation + fixes | `openai/gpt-oss-20b` | `gpt-oss:20b` (~16 GB GPU) |
-| Triage, explanations, postmortems | `qwen/qwen3.8-27b` | `gpt-oss:20b` (same model is fine locally) |
+| Explanations, blind second opinion | `qwen/qwen3.8-27b` | `gpt-oss:20b` (same model is fine locally) |
 
 Switch by changing `LLM_BASE_URL`, `LLM_API_KEY` and the model names in `.env`.
 
-**Groq free tier:** limits are per model (8K tokens/minute and 1,000 requests/day each on our key), so triage and investigation use different models to get separate budgets. `LLM_REASONING_EFFORT=low` (sent to gpt-oss only) and trimming older tool output keep a whole incident around 10K tokens. Check `x-ratelimit-*` response headers or the Groq console for your org's current limits. A bigger model (`openai/gpt-oss-120b`) works too, but uses the same per-minute budget faster.
+**Groq free tier:** limits are per model (8K tokens/minute and 1,000 requests/day each on our key), so the investigation and the blind second opinion use different models to get separate budgets. `LLM_REASONING_EFFORT=low` (sent to gpt-oss only) and trimming older tool output keep a whole incident around 10K tokens. Check `x-ratelimit-*` response headers or the Groq console for your org's current limits. A bigger model (`openai/gpt-oss-120b`) works too, but uses the same per-minute budget faster.
 
 ## Closed-network swaps
 

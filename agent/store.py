@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS incidents (
   pr_url TEXT, pr_number INTEGER, merge_sha TEXT,
   approver TEXT, reject_reason TEXT, outcome TEXT,
   attempts INTEGER DEFAULT 0, tokens INTEGER DEFAULT 0, llm_ms INTEGER DEFAULT 0, llm_calls INTEGER DEFAULT 0,
-  mode TEXT DEFAULT 'notrust', trust_reason TEXT, actions TEXT, cleared REAL
+  mode TEXT DEFAULT 'notrust', trust_reason TEXT, actions TEXT, cleared REAL,
+  second_opinion TEXT
 );
 CREATE TABLE IF NOT EXISTS transitions (
   incident_id INTEGER, from_state TEXT, to_state TEXT, ts REAL, note TEXT);
@@ -34,9 +35,11 @@ CREATE TABLE IF NOT EXISTS signals (
 CREATE TABLE IF NOT EXISTS steps (
   incident_id INTEGER, ts REAL, kind TEXT, name TEXT, detail TEXT);
 CREATE INDEX IF NOT EXISTS idx_inc_key ON incidents(key, state);
+CREATE INDEX IF NOT EXISTS idx_sig_inc ON signals(incident_id);
+CREATE INDEX IF NOT EXISTS idx_tr_inc ON transitions(incident_id);
 """
 
-JSON_COLS = {"triage", "diagnosis", "fix", "gate", "actions"}
+JSON_COLS = {"triage", "diagnosis", "fix", "gate", "actions", "second_opinion"}
 
 
 class Store:
@@ -50,7 +53,7 @@ class Store:
             self._db.executescript(SCHEMA)
             # Databases created before these columns existed.
             for col in ("llm_calls INTEGER DEFAULT 0", "mode TEXT DEFAULT 'notrust'", "trust_reason TEXT",
-                        "actions TEXT", "cleared REAL"):
+                        "actions TEXT", "cleared REAL", "second_opinion TEXT"):
                 try:
                     self._db.execute(f"ALTER TABLE incidents ADD COLUMN {col}")
                 except sqlite3.OperationalError:
@@ -110,6 +113,14 @@ class Store:
     def open_incidents(self) -> list[dict]:
         ph = ",".join("?" * len(TERMINAL))
         return [self._row(r) for r in self._x(f"SELECT * FROM incidents WHERE state NOT IN ({ph})", tuple(TERMINAL))]
+
+    def finished(self, namespace: str, before: int, limit: int = 200) -> list[dict]:
+        """Finished incidents of a namespace older than `before`, newest first, each with its set of symptoms."""
+        ph = ",".join("?" * len(TERMINAL))
+        rows = self._x("SELECT i.*, (SELECT GROUP_CONCAT(DISTINCT symptom) FROM signals WHERE incident_id=i.id) symptoms"
+                       " FROM incidents i WHERE namespace=? AND id<? AND state IN (" + ph + ")"
+                       " ORDER BY id DESC LIMIT ?", (namespace, before, *TERMINAL, limit)).fetchall()
+        return [{**self._row(r), "symptoms": set((r["symptoms"] or "").split(",")) - {""}} for r in rows]
 
     def update(self, iid: int, **fields) -> None:
         if not fields:
