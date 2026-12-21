@@ -126,9 +126,11 @@ def sandbox_objects(namespace: str, incident_id: int) -> list[dict]:
 def problems(pods: list[dict], deps: list[dict], slices: list[dict], events: list[dict], workload: str,
              now: float, since: float = 0.0) -> list[tuple[str, str]]:
     """(symptom, summary) for `workload` from the same rules the detectors use. Events older than
-    `since` and events about pods that are gone are ignored."""
+    `since`, events about pods that are gone, and probe/back-off events of a pod that has been Ready
+    since are ignored (the same rule as the detectors' sweep)."""
     sigs = []
     live = {p["metadata"]["name"] for p in pods if not p["metadata"].get("deletionTimestamp")}
+    by_name = {p["metadata"]["name"]: p for p in pods}
     for p in pods:
         sigs += detect.pod_signals(p, now)
     for d in deps:
@@ -139,6 +141,10 @@ def problems(pods: list[dict], deps: list[dict], slices: list[dict], events: lis
     for ev in events:
         s = detect.event_signal(ev, now)
         if not s or s.ts < since or (s.obj.startswith("Pod/") and s.obj.split("/", 1)[1] not in live):
+            continue
+        # A fresh copy's start-up probe failures stay "fresh" for EVENT_FRESH_S (180 s), as long as the whole
+        # window: without this a fix whose pods came up Ready was judged "still failing" (found live).
+        if detect.stale_pod_event(s, by_name):
             continue
         sigs.append(s)
     return list(dict.fromkeys((s.symptom, s.summary) for s in sigs if s.workload == workload))
