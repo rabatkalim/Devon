@@ -9,7 +9,7 @@ import logging
 
 from telegram import ForceReply, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
-from telegram.ext import Application, CallbackQueryHandler, ContextTypes, MessageHandler, filters
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
 
 from agent.notify.base import STATE_ICONS, ApprovalHandler, approval_card, tag
 
@@ -32,6 +32,7 @@ class TelegramNotifier:
     async def start(self, handler: ApprovalHandler) -> None:
         self.handler = handler
         self.app.add_handler(CallbackQueryHandler(self._on_button))
+        self.app.add_handler(CommandHandler(["trust", "notrust", "mode"], self._on_mode))
         self.app.add_handler(MessageHandler(filters.REPLY & filters.TEXT, self._on_reply))
         await self.app.initialize()
         await self.app.start()
@@ -54,6 +55,9 @@ class TelegramNotifier:
     async def update(self, inc: dict, text: str) -> None:
         icon = STATE_ICONS.get(inc.get("state", ""), "•")
         await self._send(f"{icon} {html.escape(tag(self.name))}<b>#{inc['id']} {html.escape(inc['workload'])}</b>: {html.escape(text)}")
+
+    async def announce(self, text: str) -> None:
+        await self._send(html.escape(text))
 
     async def request_approval(self, inc: dict) -> None:
         iid = inc["id"]
@@ -98,6 +102,24 @@ class TelegramNotifier:
             await self.app.bot.send_message(self.chat_id, f"{REJECT_PROMPT}{iid}", reply_markup=ForceReply(selective=True))
         elif action == "explain":
             await self._send(f"💬 {html.escape(tag(self.name))}<b>#{iid}</b>\n{html.escape(await self.handler.explain(iid))}")
+
+    async def _on_mode(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        """/trust, /notrust (approvers only) and /mode (anyone in the chat)."""
+        msg = update.effective_message
+        if str(update.effective_chat.id) != str(self.chat_id):
+            return  # commands only count in the team chat
+        cmd = (msg.text or "").split()[0].lstrip("/").split("@")[0].lower()
+        if cmd == "mode":
+            current = getattr(self.handler, "mode", "?")
+            await self._send(f"Mode: <b>{'Trust' if current == 'trust' else 'NoTrust'}</b>. Switch with /trust or /notrust.")
+            return
+        if not self._authorized(update.effective_user):
+            await msg.reply_text("Only approvers can switch the mode.")
+            return
+        who = update.effective_user.username or str(update.effective_user.id)
+        result = await self.handler.set_mode(cmd, who)
+        if result.startswith("already"):
+            await self._send(html.escape(result))
 
     async def _on_reply(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         msg = update.effective_message

@@ -9,7 +9,7 @@ mkdir -p "$ROOT/.work"
 VIEW=(kubectl config view --raw --minify --flatten --context "$CTX")
 SERVER=$("${VIEW[@]}" -o jsonpath='{.clusters[0].cluster.server}')
 CA=$("${VIEW[@]}" -o jsonpath='{.clusters[0].cluster.certificate-authority-data}')
-for sa in devon-agent devon-gate devon-sim; do
+for sa in devon-agent devon-gate devon-actor devon-sim; do
   # devon-sim exists only once infra/rbac/sim.yaml is applied (SIMULATE=true).
   kubectl --context "$CTX" -n devon-system get serviceaccount "$sa" >/dev/null 2>&1 || { echo "    skip $sa (not in the cluster)"; continue; }
   TOKEN=$(kubectl --context "$CTX" -n devon-system create token "$sa" --duration=168h)

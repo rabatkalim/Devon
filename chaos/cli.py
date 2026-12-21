@@ -2,6 +2,7 @@
 
   devon-chaos list
   devon-chaos inject oom-limit
+  devon-chaos inject wedge       # runtime fault (no commit): wedges one api pod
   devon-chaos barrage            # one fault per workload, at once
   devon-chaos reset              # restore apps/ to the `baseline` tag (new commit, history kept)
   devon-chaos status
@@ -48,6 +49,7 @@ class Fault:
     fix_class: str = ""
     needs: str = ""         # precondition note; fault refuses to run unless --force
     app: str = "demo"       # ArgoCD application (= namespace) the fault lands in
+    runtime: bool = False   # not a commit: done to a live pod (nothing in git changed)
 
 
 FAULTS: dict[str, Fault] = {
@@ -86,6 +88,8 @@ FAULTS: dict[str, Fault] = {
     "redis-bad-image": Fault("redis", "redis: patch release 7.2.00",
                              [("apps/redis/deployment.yaml", "image: redis:7.2.0", "image: redis:7.2.00")],
                              expected="tag does not exist -> back to 7.2.0", fix_class="image"),
+    "wedge": Fault("api", "(runtime) one api pod stops serving", runtime=True,
+                   expected="one pod wedged, config fine -> delete that pod (cluster action)", fix_class="action"),
     "pvc-fill": Fault("redis", "redis: enable debug snapshots", needs=(
         "needs a CSI driver with volume stats and a size limit (e.g. csi-driver-host-path). With kind's default "
         "local-path provisioner the volume has no quota, so this would fill the laptop's disk."),
@@ -117,7 +121,32 @@ def refresh_argocd(app: str | None = None) -> None:
                     "--overwrite"], capture_output=True)
 
 
+def wedge_one_pod(workload: str = "api", namespace: str = "demo") -> str:
+    """Wedge one pod of the workload through the demo app's /chaos/wedge (admin context; demo tool)."""
+    s = get_settings()
+    kc = ["kubectl", "--context", s.kube_context or "kind-devon", "-n", namespace]
+    pods = subprocess.run(kc + ["get", "pods", "-l", f"app={workload}", "--field-selector=status.phase=Running",
+                                "-o", "jsonpath={.items[*].metadata.name}"], capture_output=True, text=True).stdout.split()
+    if len(pods) < 2:
+        sys.exit(f"wedge needs at least 2 running {workload} pods (found {len(pods)}); "
+                 "Devon never deletes the last ready replica. Is the baseline applied?")
+    pod = sorted(pods)[0]
+    r = subprocess.run(kc + ["exec", pod, "--", "python", "-c",
+                             "import urllib.request; urllib.request.urlopen('http://localhost:8080/chaos/wedge')"],
+                       capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(f"could not wedge {pod}: {r.stderr.strip()[:300]}")
+    return pod
+
+
 async def apply(names: list[str], force: bool) -> None:
+    runtime = [n for n in names if FAULTS[n].runtime]
+    for name in runtime:
+        print(f"injected {name:20s} -> {FAULTS[name].workload}: wedged pod {wedge_one_pod(FAULTS[name].workload, FAULTS[name].app)} "
+              f"({FAULTS[name].expected})")
+    names = [n for n in names if not FAULTS[n].runtime]
+    if not names:
+        return
     r = repo()
     await r.sync()
     for name in names:
@@ -144,7 +173,25 @@ async def apply(names: list[str], force: bool) -> None:
         refresh_argocd(app)
 
 
+def unwedge() -> None:
+    """Delete demo pods that are running but not ready (a wedge Devon didn't clear). Their controller recreates them."""
+    for ns in dict.fromkeys(f.app for f in FAULTS.values()):
+        _unwedge(ns)
+
+
+def _unwedge(namespace: str) -> None:
+    s = get_settings()
+    kc = ["kubectl", "--context", s.kube_context or "kind-devon", "-n", namespace]
+    out = subprocess.run(kc + ["get", "pods", "-o", "jsonpath={range .items[*]}{.metadata.name} {.status.phase} "
+                               "{.status.conditions[?(@.type=='Ready')].status}{'\\n'}{end}"], capture_output=True, text=True).stdout
+    stuck = [ln.split()[0] for ln in out.splitlines() if ln.split()[1:3] == ["Running", "False"]]
+    if stuck:
+        subprocess.run(kc + ["delete", "pod", "--wait=false", *stuck], capture_output=True)
+        print(f"deleted not-ready pods: {', '.join(stuck)}")
+
+
 async def reset() -> None:
+    unwedge()
     r = repo()
     await r.sync()
     await r.git("fetch", "-q", "origin", "tag", "baseline")

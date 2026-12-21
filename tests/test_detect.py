@@ -86,13 +86,52 @@ def test_alert_signals_and_watchdog():
         {"status": "firing", "labels": {"alertname": "KubePersistentVolumeFillingUp", "namespace": "demo",
                                         "persistentvolumeclaim": "redis-data", "severity": "warning"}, "annotations": {}},
         {"status": "resolved", "labels": {"alertname": "DemoHighErrorRate", "namespace": "demo", "svc": "api"}},
+        {"status": "firing", "labels": {"alertname": "TargetDown", "namespace": "demo", "job": "demo/demo-apps"}, "annotations": {}},
     ]}
     sigs, watchdog = detect.alert_signals(payload)
     assert watchdog
-    assert [(s.workload, s.symptom) for s in sigs] == [("api", "HighErrorRate"), ("pvc/redis-data", "PersistentVolumeFillingUp")]
+    assert [(s.workload, s.symptom) for s in sigs] == [("api", "HighErrorRate"), ("pvc/redis-data", "PersistentVolumeFillingUp"),
+                                                      ("alert/TargetDown", "TargetDown")]
     assert not sigs[0].stateful
 
 
 def test_log_error_lines():
     text = '{"level": "info", "msg": "ok"}\n{"level": "error", "msg": "redis connection failed"}\nTraceback (most recent call last):'
     assert len(detect.log_error_lines(text)) == 2
+
+
+# --- stale pod events (startup probe failures must not look like a live problem) ---
+
+def _probe_event(ts: float):
+    from agent.signals import Signal
+    return Signal("watch", "demo", "api", "ProbeFailing", "api: Unhealthy: Readiness probe failed", "warning",
+                  ts=ts, obj="Pod/api-689b55585c-abcde")
+
+
+def _ready_pod(since: float | None, terminating=False):
+    p = pod()
+    p["status"]["conditions"] = [{"type": "Ready", "status": "True" if since else "False",
+                                  "lastTransitionTime": iso(since or time.time())}]
+    if terminating:
+        p["metadata"]["deletionTimestamp"] = iso(time.time())
+    return {p["metadata"]["name"]: p}
+
+
+def test_probe_failure_before_pod_became_ready_is_stale():
+    now = time.time()
+    assert detect.stale_pod_event(_probe_event(now - 60), _ready_pod(since=now - 30))
+
+
+def test_probe_failure_after_pod_became_ready_is_live():
+    now = time.time()
+    assert not detect.stale_pod_event(_probe_event(now - 5), _ready_pod(since=now - 60))
+
+
+def test_probe_failure_on_unready_pod_is_live():
+    assert not detect.stale_pod_event(_probe_event(time.time() - 60), _ready_pod(since=None))
+
+
+def test_events_about_gone_or_terminating_pods_are_stale():
+    now = time.time()
+    assert detect.stale_pod_event(_probe_event(now), {})
+    assert detect.stale_pod_event(_probe_event(now), _ready_pod(since=None, terminating=True))

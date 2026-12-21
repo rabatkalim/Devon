@@ -59,3 +59,35 @@ def test_old_database_gets_the_mode_column(tmp_path):
     db.commit()
     db.close()
     assert Store(path).get(1)["mode"] == "notrust"
+
+
+async def test_kill_switch_changes_the_live_mode_and_tells_the_team():
+    said = []
+
+    class Notifier:
+        async def update(self, inc, text): pass
+        async def announce(self, text): said.append(text)
+
+    m = IncidentManager(Settings(_env_file=None, devon_mode="notrust"), Store(":memory:"), None, None, None, None, None,
+                        Notifier(), None, None)
+    assert await m.set_mode("trust", "alice") == "Trust mode on" and m.mode == "trust"
+    assert "Trust mode ON" in said[-1] and "alice" in said[-1]
+    assert (await m.set_mode("trust", "bob")).startswith("already") and len(said) == 1
+    assert "unknown mode" in await m.set_mode("yolo", "bob") and m.mode == "trust"
+    await m.set_mode("notrust", "carol")
+    assert m.mode == "notrust" and "NoTrust" in said[-1]
+
+
+def test_mode_can_be_switched_over_the_api():
+    class Manager:
+        mode = "notrust"
+        async def set_mode(self, mode, who):
+            self.mode = mode
+            return f"{mode} by {who}"
+
+    s = SimpleNamespace(watch_namespaces=["demo"], llm_base_url="x", model_fast="f", model_smart="s", verify_window_s=60)
+    health = SimpleNamespace(last_run={}, last_watchdog=None, beat=lambda name: None)
+    c = TestClient(create_app(Manager(), Store(":memory:"), health, s, "web"))
+    assert c.post("/api/mode", json={"mode": "trust", "who": "dana"}).json() == {"mode": "trust", "message": "trust by dana"}
+    assert c.get("/api/mode").json() == {"mode": "trust"}
+    assert c.post("/api/mode", json={"mode": "yolo"}).status_code == 400

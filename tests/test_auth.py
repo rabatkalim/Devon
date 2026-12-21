@@ -65,3 +65,17 @@ def test_without_tokens_everything_stays_open():
     c, m = client()
     assert c.post("/api/incidents/2/approve", json={}).status_code == 200 and m.approved == [2]
     assert c.post("/alerts", json=ALERT).status_code == 200
+
+
+def test_switching_trust_mode_needs_the_api_token():
+    c, m = client(api_token="s3cret")
+    m.set_mode = lambda mode, who: _set(m, mode)
+    assert c.post("/api/mode", json={"mode": "trust"}).status_code == 401 and m.mode == "notrust"
+    r = c.post("/api/mode", json={"mode": "trust"}, headers={"X-Devon-Token": "s3cret"})
+    assert r.status_code == 200 and m.mode == "trust"
+    assert c.get("/api/mode").status_code == 200  # reading the mode stays open
+
+
+async def _set(m, mode):
+    m.mode = mode
+    return "ok"

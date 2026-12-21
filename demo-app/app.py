@@ -4,10 +4,14 @@ One image, two roles (MODE=api | MODE=frontend). Standard library only so the
 image is small and builds offline.
 
 api:
-  GET /healthz  process is alive (used by liveness/readiness probes)
+  GET /healthz  process is alive (liveness probe)
+  GET /ready    can serve traffic (readiness probe); fails once the pod is wedged
   GET /deps     checks redis (used by the agent's synthetic prober)
   GET /items    increments a counter in redis; returns 500 when BUGGY=1
   GET /metrics  Prometheus text format
+  GET /chaos/wedge  demo fault: wedge this one pod. Its request workers stop serving, but the
+                process stays alive, so liveness passes and Kubernetes never restarts it. The fix is
+                to delete the pod (a cluster action), not a manifest change.
 frontend:
   GET /         calls the api's /items and renders the result
   GET /healthz
@@ -33,6 +37,7 @@ PORT = int(os.environ.get("PORT", "8080"))
 
 _counts: dict[str, int] = {}
 _lock = threading.Lock()
+_wedged = threading.Event()
 
 
 def log(level: str, msg: str, **kv) -> None:
@@ -78,6 +83,15 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/healthz":
                 return self.send(200, json.dumps({"ok": True, "version": VERSION}))
+            if path == "/chaos/wedge":
+                if not _wedged.is_set():
+                    _wedged.set()
+                    threading.Thread(target=wedged_log, daemon=True).start()
+                return self.send(200, json.dumps({"wedged": socket.gethostname()}))
+            if _wedged.is_set() and path != "/metrics":
+                return self.send(503, json.dumps({"error": "request workers deadlocked"}))
+            if path == "/ready":
+                return self.send(200, json.dumps({"ready": True}))
             if path == "/metrics":
                 return self.send(200, metrics(), "text/plain; version=0.0.4")
             if MODE == "api":
@@ -123,6 +137,14 @@ class Handler(BaseHTTPRequestHandler):
         except (URLError, OSError, ValueError, KeyError) as e:
             log("error", "upstream api call failed", error=str(e), api=api)
             return self.send(502, f"<h1>502</h1><p>api unavailable: {e}</p>", "text/html")
+
+
+def wedged_log() -> None:
+    """What an operator would see in the logs of a stuck pod."""
+    while True:
+        log("error", "request worker pool deadlocked: 0/8 workers free, rejecting requests",
+            pod=socket.gethostname())
+        time.sleep(10)
 
 
 def metrics() -> str:

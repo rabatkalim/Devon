@@ -76,6 +76,26 @@ def _allowed(kind: str, path: str) -> bool:
     return False
 
 
+PROBES = ("livenessProbe", "readinessProbe", "startupProbe")
+
+
+def _containers(doc: dict) -> dict[str, dict]:
+    spec = ((doc.get("spec") or {}).get("template") or {}).get("spec") or {}
+    return {c.get("name", ""): c for c in spec.get("containers") or [] if isinstance(c, dict)}
+
+
+def removed_probes(old: dict, new: dict) -> list[str]:
+    """A fix may repair a probe but never delete one: removing a health check hides the symptom
+    instead of fixing it (the model once proposed exactly that for a healthy pod)."""
+    out = []
+    new_c = _containers(new)
+    for name, c in _containers(old).items():
+        for probe in PROBES:
+            if c.get(probe) and not (new_c.get(name) or {}).get(probe):
+                out.append(f"removes the {probe} of container '{name}': probes may be fixed, not removed")
+    return out
+
+
 SAFE_PATH = re.compile(r"^[A-Za-z0-9_.\-/]+$")
 LOCAL_FILE = re.compile(r"^[A-Za-z0-9_.\-]+\.ya?ml$")  # a file next to the kustomization, nothing else
 
@@ -151,6 +171,8 @@ def check_fix(old_files: dict[str, str | None], new_files: dict[str, str], apps_
             for p in diff_paths(old_docs[key], doc):
                 if not _allowed(kind, p):
                     problems.append(f"{path}: change to {kind}/{key[1]} field '{p}' is outside the fix allowlist")
+            if kind in ("Deployment", "StatefulSet"):
+                problems += [f"{path}: {kind}/{key[1]} {m}" for m in removed_probes(old_docs[key], doc)]
             if kind == "PersistentVolumeClaim":
                 try:
                     o = parse_quantity(old_docs[key]["spec"]["resources"]["requests"]["storage"])

@@ -271,3 +271,15 @@ async def test_argocd_echo_is_dropped_without_a_model_call(make):
     inc = await wait_state(store, 2, {"DROPPED"})
     assert "incident #1" in store.transitions(2)[-1]["note"]
     assert len(llm.feedback) == 1  # only #1's call
+
+
+async def test_alert_without_an_object_is_dropped_as_an_echo(make):
+    llm = FakeLLM()
+    m, store, *_ = make(llm=llm)
+    await m.on_signal(sig("api"))
+    await wait_state(store, 1, {"AWAITING_APPROVAL"})
+    await m.on_signal(Signal("alert", "demo", "alert/TargetDown", "TargetDown", "33% of demo-apps targets down", "warning",
+                             ["x"], stateful=False))
+    await wait_state(store, 2, {"DROPPED"})
+    assert "incident #1" in store.transitions(2)[-1]["note"]
+    assert len(llm.feedback) == 1  # no model call for the echo
