@@ -49,6 +49,13 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
             "detectors": sorted({s["source"] for s in store.signals(inc["id"])}),
             "tokens": inc["tokens"], "llm_calls": inc.get("llm_calls") or 0, "approver": inc["approver"],
             "transitions": [{"to": t["to_state"], "ts": t["ts"], "note": t["note"]} for t in tr],
+            # Enough of the diagnosis that the board can show the "why" without opening the incident.
+            "suspect_commit": d.get("suspect_commit"), "suspect_change": d.get("suspect_change"),
+            "confidence": d.get("confidence"), "fix_class": d.get("fix_class"),
+            "escalate_reason": d.get("escalate_reason"), "evidence": (d.get("evidence") or [])[:3],
+            "fix_risk": (inc.get("fix") or {}).get("risk"),
+            "last_step": next(({"kind": s["kind"], "name": s["name"], "ts": s["ts"]}
+                               for s in reversed(store.steps(inc["id"]))), None),
         }
 
     @app.get("/api/incidents")
