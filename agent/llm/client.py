@@ -246,6 +246,8 @@ class LLM:
                     return extract_json(msg.content or "")
                 except ValueError:
                     return await self._final_answer(system, user, msgs + [{"role": "assistant", "content": msg.content or ""}], usage)
+            # The budget also holds inside one reply: a model that asks for ten tools at once gets what is left.
+            tool_calls = tool_calls[:max_calls - calls]
             # Re-send the assistant turn without provider-specific fields (e.g. `reasoning`).
             msgs.append({"role": "assistant", "content": msg.content or "",
                          "tool_calls": [{"id": tc.id, "type": "function",

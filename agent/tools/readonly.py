@@ -4,6 +4,7 @@ kubectl runs with the read-only identity and only `get`/`logs` verbs are exposed
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
@@ -31,6 +32,49 @@ def _name_ok(*names: str) -> None:
 
 CLUSTER_SCOPED = {"nodes", "persistentvolumes", "storageclasses"}
 
+_STR = r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'|`[^`]*`'
+_PROM_TOKEN = re.compile(rf"{_STR}|\{{(?:[^{{}}\"'`]|{_STR})*\}}|\[[^\]]*\]|\d[\w.]*|[A-Za-z_:][\w:]*|\S")
+_PROM_MATCHER = re.compile(rf"\s*([A-Za-z_]\w*)\s*(=~|!~|!=|=)\s*({_STR})\s*(,|$)")
+_PROM_LISTS = {"by", "without", "on", "ignoring", "group_left", "group_right"}  # followed by a list of label names
+_PROM_WORDS = _PROM_LISTS | {"bool", "offset", "and", "or", "unless", "atan2", "inf", "nan"}
+
+
+def _names_namespace(selector: str, allowed: list[str]) -> bool:
+    """True if `{...}` holds the matcher namespace="<an allowed namespace>". Read matcher by matcher, so
+    the same words inside another label's value don't count; a selector that can't be read is refused."""
+    body, pos, found = selector[1:-1], 0, False
+    while body[pos:].strip():
+        m = _PROM_MATCHER.match(body, pos)
+        if not m:
+            return False
+        found = found or (m[1] == "namespace" and m[2] == "=" and m[3][1:-1] in allowed)
+        pos = m.end()
+    return found
+
+
+def promql_outside(promql: str, allowed: list[str]) -> str | None:
+    """Why a query could read metrics of a namespace outside `allowed`, or None if it can't. Prometheus holds
+    every namespace's metrics and has no RBAC, so a namespace-scoped Devon may only send queries in which
+    every metric carries namespace="<one of its namespaces>". Not a PromQL parser: what it can't read is refused."""
+    tokens = _PROM_TOKEN.findall(promql)
+    in_list = list_next = False
+    for tok, nxt in zip(tokens, tokens[1:] + [""]):
+        if in_list:
+            in_list = tok != ")"
+        elif tok == "(" and list_next:
+            in_list, list_next = True, False
+        elif tok in ("#", '"', "'", "`", "{", "}"):
+            return "it has a comment, or a quote or brace that is never closed"
+        elif tok.startswith("{"):
+            if not _names_namespace(tok, allowed):
+                return f"the selector {tok[:80]} does not name this Devon's namespace"
+        elif re.fullmatch(r"[A-Za-z_:][\w:]*", tok):
+            low = tok.lower()
+            list_next = low in _PROM_LISTS and nxt == "("
+            # A function or aggregation is followed by "(" or by/without; a metric must be followed by its selector.
+            if low not in _PROM_WORDS and nxt != "(" and not nxt.startswith("{") and nxt.lower() not in ("by", "without"):
+                return f"the metric {tok[:80]} has no namespace selector"
+    return None
 
 def build_tools(kubeconfig: Path, repo: GitRepo, prometheus_url: str, apps_path: str,
                 argocd_ns: str, argocd_app: str, default_ns: str,
@@ -93,6 +137,9 @@ def build_tools(kubeconfig: Path, repo: GitRepo, prometheus_url: str, apps_path:
         return out or "(no log output)"
 
     async def prom_query(promql: str) -> str:
+        if allowed_namespaces is not None and (why := promql_outside(promql, allowed_namespaces)):
+            return (f"error: this Devon may only read metrics of namespace(s) {', '.join(allowed_namespaces)}: {why}. "
+                    f'Give every metric a selector such as {{namespace="{allowed_namespaces[0]}"}}')
         async with httpx.AsyncClient(timeout=10) as c:
             r = await c.get(f"{prometheus_url}/api/v1/query", params={"query": promql})
         data = r.json()
