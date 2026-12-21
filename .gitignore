@@ -4,3 +4,9 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Per-person Claude Code settings
+.claude/settings.local.json
+
+# Local clone of a separate project
+agent-orchestrator/
