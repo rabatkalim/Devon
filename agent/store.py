@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS incidents (
   triage TEXT, diagnosis TEXT, fix TEXT, gate TEXT,
   pr_url TEXT, pr_number INTEGER, merge_sha TEXT,
   approver TEXT, reject_reason TEXT, outcome TEXT,
-  attempts INTEGER DEFAULT 0, tokens INTEGER DEFAULT 0, llm_ms INTEGER DEFAULT 0, llm_calls INTEGER DEFAULT 0
+  attempts INTEGER DEFAULT 0, tokens INTEGER DEFAULT 0, llm_ms INTEGER DEFAULT 0, llm_calls INTEGER DEFAULT 0,
+  mode TEXT DEFAULT 'notrust', trust_reason TEXT, actions TEXT, cleared REAL
 );
 CREATE TABLE IF NOT EXISTS transitions (
   incident_id INTEGER, from_state TEXT, to_state TEXT, ts REAL, note TEXT);
@@ -35,7 +36,7 @@ CREATE TABLE IF NOT EXISTS steps (
 CREATE INDEX IF NOT EXISTS idx_inc_key ON incidents(key, state);
 """
 
-JSON_COLS = {"triage", "diagnosis", "fix", "gate"}
+JSON_COLS = {"triage", "diagnosis", "fix", "gate", "actions"}
 
 
 class Store:
@@ -47,20 +48,25 @@ class Store:
         self._lock = threading.Lock()
         with self._lock:
             self._db.executescript(SCHEMA)
-            try:  # databases created before llm_calls existed
-                self._db.execute("ALTER TABLE incidents ADD COLUMN llm_calls INTEGER DEFAULT 0")
-            except sqlite3.OperationalError:
-                pass
+            # Databases created before these columns existed.
+            for col in ("llm_calls INTEGER DEFAULT 0", "mode TEXT DEFAULT 'notrust'", "trust_reason TEXT",
+                        "actions TEXT", "cleared REAL"):
+                try:
+                    self._db.execute(f"ALTER TABLE incidents ADD COLUMN {col}")
+                except sqlite3.OperationalError:
+                    pass
 
     def _x(self, sql: str, args=()):
         with self._lock:
             return self._db.execute(sql, args)
 
     # incidents
-    def create(self, key: str, namespace: str, workload: str, severity: str, title: str) -> int:
+    def create(self, key: str, namespace: str, workload: str, severity: str, title: str,
+               mode: str = "notrust") -> int:
         now = time.time()
-        cur = self._x("INSERT INTO incidents(key,namespace,workload,state,severity,title,created,updated)"
-                      " VALUES(?,?,?,?,?,?,?,?)", (key, namespace, workload, "DETECTED", severity, title, now, now))
+        cur = self._x("INSERT INTO incidents(key,namespace,workload,state,severity,title,created,updated,mode)"
+                      " VALUES(?,?,?,?,?,?,?,?,?)",
+                      (key, namespace, workload, "DETECTED", severity, title, now, now, mode))
         iid = cur.lastrowid
         self._x("INSERT INTO transitions VALUES(?,?,?,?,?)", (iid, None, "DETECTED", now, title))
         return iid
@@ -80,9 +86,26 @@ class Store:
     def get(self, iid: int) -> dict | None:
         return self._row(self._x("SELECT * FROM incidents WHERE id=?", (iid,)).fetchone())
 
-    def list(self, limit: int = 50) -> list[dict]:
-        rows = self._x("SELECT * FROM incidents ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    def list(self, limit: int = 50, include_cleared: bool = True) -> list[dict]:
+        where = "" if include_cleared else "WHERE cleared IS NULL "
+        rows = self._x(f"SELECT * FROM incidents {where}ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [self._row(r) for r in rows]
+
+    # Clearing only hides finished incidents from the scoreboard; nothing is deleted.
+    def clear_finished(self, iid: int | None = None) -> int:
+        """Hide finished incidents (one, or all of them). Open incidents are never cleared."""
+        ph = ",".join("?" * len(TERMINAL))
+        sql = f"UPDATE incidents SET cleared=? WHERE cleared IS NULL AND state IN ({ph})"
+        args: tuple = (time.time(), *TERMINAL)
+        if iid is not None:
+            sql, args = sql + " AND id=?", (*args, iid)
+        return self._x(sql, args).rowcount
+
+    def restore_cleared(self) -> int:
+        return self._x("UPDATE incidents SET cleared=NULL WHERE cleared IS NOT NULL").rowcount
+
+    def cleared_count(self) -> int:
+        return self._x("SELECT COUNT(*) FROM incidents WHERE cleared IS NOT NULL").fetchone()[0]
 
     def open_incidents(self) -> list[dict]:
         ph = ",".join("?" * len(TERMINAL))
@@ -135,6 +158,15 @@ class Store:
     def prs_since(self, since: float) -> int:
         return self._x("SELECT COUNT(*) FROM incidents WHERE pr_number IS NOT NULL AND updated>=?",
                        (since,)).fetchone()[0]
+
+    def auto_applied_since(self, since: float, approver: str) -> int:
+        return self._x("SELECT COUNT(DISTINCT i.id) FROM incidents i JOIN transitions t ON t.incident_id=i.id"
+                       " WHERE i.approver=? AND t.to_state='APPLYING' AND t.ts>=?", (approver, since)).fetchone()[0]
+
+    def actions_since(self, since: float) -> int:
+        """Incidents with cluster actions that started applying since `since`."""
+        return self._x("SELECT COUNT(DISTINCT i.id) FROM incidents i JOIN transitions t ON t.incident_id=i.id"
+                       " WHERE i.actions IS NOT NULL AND t.to_state='APPLYING' AND t.ts>=?", (since,)).fetchone()[0]
 
     @staticmethod
     def _row(row) -> dict | None:

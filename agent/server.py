@@ -48,12 +48,20 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
             "root_cause": d.get("root_cause"), "fix_title": (inc.get("fix") or {}).get("title"),
             "detectors": sorted({s["source"] for s in store.signals(inc["id"])}),
             "tokens": inc["tokens"], "llm_calls": inc.get("llm_calls") or 0, "approver": inc["approver"],
+            "mode": inc["mode"], "trust_reason": inc["trust_reason"],
             "transitions": [{"to": t["to_state"], "ts": t["ts"], "note": t["note"]} for t in tr],
+            # Enough of the diagnosis that the board can show the "why" without opening the incident.
+            "suspect_commit": d.get("suspect_commit"), "suspect_change": d.get("suspect_change"),
+            "confidence": d.get("confidence"), "fix_class": d.get("fix_class"),
+            "escalate_reason": d.get("escalate_reason"), "evidence": (d.get("evidence") or [])[:3],
+            "fix_risk": (inc.get("fix") or {}).get("risk"), "actions": inc.get("actions"),
+            "last_step": next(({"kind": s["kind"], "name": s["name"], "ts": s["ts"]}
+                               for s in reversed(store.steps(inc["id"]))), None),
         }
 
     @app.get("/api/incidents")
-    async def incidents(limit: int = 50):
-        items = [summary(i) for i in store.list(limit)]
+    async def incidents(limit: int = 50, cleared: bool = False):
+        items = [summary(i) for i in store.list(limit, include_cleared=cleared)]
         done = [i for i in items if i["state"] in TERMINAL and i["state"] != "DROPPED"]
         fixed = [i for i in done if i["state"] == "RESOLVED"]
         return {
@@ -64,8 +72,28 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
                 "dropped": sum(1 for i in items if i["state"] == "DROPPED"),
                 "mttr_s": (sum(i["duration"] for i in fixed) / len(fixed)) if fixed else None,
                 "tokens": sum(i["tokens"] or 0 for i in items),
+                "cleared": store.cleared_count(),
             },
         }
+
+    # Declared before /api/incidents/{iid}/... so "clear" and "restore" are not read as ids.
+    @app.post("/api/incidents/clear")
+    async def clear_all():
+        n = store.clear_finished()
+        return {"cleared": n, "message": f"cleared {n} finished incident{'s' if n != 1 else ''}"}
+
+    @app.post("/api/incidents/restore")
+    async def restore_all():
+        n = store.restore_cleared()
+        return {"restored": n, "message": f"restored {n} incident{'s' if n != 1 else ''}"}
+
+    @app.post("/api/incidents/{iid}/clear")
+    async def clear_one(iid: int):
+        if not store.get(iid):
+            raise HTTPException(404, "no such incident")
+        if not store.clear_finished(iid):
+            raise HTTPException(409, "only finished incidents can be cleared")
+        return {"cleared": 1, "message": f"cleared incident #{iid}"}
 
     @app.get("/api/incidents/{iid}")
     async def incident(iid: int):
@@ -95,6 +123,8 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
             "watchdog_age_s": round(now - health.last_watchdog) if health.last_watchdog else None,
             "llm": {"base_url": settings.llm_base_url, "fast": settings.model_fast, "smart": settings.model_smart},
             "notifier": notifier_name, "verify_window_s": settings.verify_window_s,
+            "mode": getattr(manager, "mode", None) or getattr(settings, "devon_mode", "notrust"),
+            "actions_enabled": bool(getattr(settings, "actions_enabled", False)),
         }
 
     @app.get("/")
