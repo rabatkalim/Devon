@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS incidents (
   pr_url TEXT, pr_number INTEGER, merge_sha TEXT,
   approver TEXT, reject_reason TEXT, outcome TEXT,
   attempts INTEGER DEFAULT 0, tokens INTEGER DEFAULT 0, llm_ms INTEGER DEFAULT 0, llm_calls INTEGER DEFAULT 0,
-  mode TEXT DEFAULT 'notrust', trust_reason TEXT, actions TEXT
+  mode TEXT DEFAULT 'notrust', trust_reason TEXT, actions TEXT, cleared REAL
 );
 CREATE TABLE IF NOT EXISTS transitions (
   incident_id INTEGER, from_state TEXT, to_state TEXT, ts REAL, note TEXT);
@@ -50,7 +50,7 @@ class Store:
             self._db.executescript(SCHEMA)
             # Databases created before these columns existed.
             for col in ("llm_calls INTEGER DEFAULT 0", "mode TEXT DEFAULT 'notrust'", "trust_reason TEXT",
-                        "actions TEXT"):
+                        "actions TEXT", "cleared REAL"):
                 try:
                     self._db.execute(f"ALTER TABLE incidents ADD COLUMN {col}")
                 except sqlite3.OperationalError:
@@ -86,9 +86,26 @@ class Store:
     def get(self, iid: int) -> dict | None:
         return self._row(self._x("SELECT * FROM incidents WHERE id=?", (iid,)).fetchone())
 
-    def list(self, limit: int = 50) -> list[dict]:
-        rows = self._x("SELECT * FROM incidents ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+    def list(self, limit: int = 50, include_cleared: bool = True) -> list[dict]:
+        where = "" if include_cleared else "WHERE cleared IS NULL "
+        rows = self._x(f"SELECT * FROM incidents {where}ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [self._row(r) for r in rows]
+
+    # Clearing only hides finished incidents from the scoreboard; nothing is deleted.
+    def clear_finished(self, iid: int | None = None) -> int:
+        """Hide finished incidents (one, or all of them). Open incidents are never cleared."""
+        ph = ",".join("?" * len(TERMINAL))
+        sql = f"UPDATE incidents SET cleared=? WHERE cleared IS NULL AND state IN ({ph})"
+        args: tuple = (time.time(), *TERMINAL)
+        if iid is not None:
+            sql, args = sql + " AND id=?", (*args, iid)
+        return self._x(sql, args).rowcount
+
+    def restore_cleared(self) -> int:
+        return self._x("UPDATE incidents SET cleared=NULL WHERE cleared IS NOT NULL").rowcount
+
+    def cleared_count(self) -> int:
+        return self._x("SELECT COUNT(*) FROM incidents WHERE cleared IS NOT NULL").fetchone()[0]
 
     def open_incidents(self) -> list[dict]:
         ph = ",".join("?" * len(TERMINAL))
