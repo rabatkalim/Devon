@@ -10,7 +10,7 @@ KUBECONFORM_VERSION := v0.6.7
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
 
-.PHONY: deps tools seed up down kubeconfigs agent agent-offline fake-llm test scenarios chaos-list reset barrage shop in-cluster image
+.PHONY: deps tools seed up down kubeconfigs agent agent-offline fake-llm test scenarios chaos-list reset barrage shop in-cluster image eval
 
 deps: ## Install Python dependencies (uv)
 	uv sync --python 3.12
@@ -64,3 +64,7 @@ image: ## Build the agent image devon-agent:0.1.0
 
 in-cluster: ## Run Devon inside the cluster, one release per namespace (demo, shop)
 	./run.sh --in-cluster
+
+RUNS ?= 1
+eval: ## Measure Devon: every fault RUNS times through the real loop (pushes to GITOPS_REPO; needs a running agent)
+	uv run python -m tests.eval.harness --runs $(RUNS) --approve
