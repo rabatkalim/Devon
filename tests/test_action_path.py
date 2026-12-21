@@ -6,16 +6,19 @@ import asyncio
 import pytest
 from kubernetes.client.exceptions import ApiException
 
+from agent.actions import NEVER
 from agent.config import Settings
 from agent.llm import prompts
 from agent.store import Store
 from agent.trust import AUTO_APPROVER
 from tests.test_actions import WEDGED, act, pod
-from tests.test_manager import DIAG, FakeLLM, FakeVerifier, make, sig, wait_state  # noqa: F401  (make is a fixture)
+from tests.test_manager import DIAG, FakeGate, FakeLLM, FakeVerifier, make, sig, wait_state  # noqa: F401  (make is a fixture)
+from tests.test_trust import BlastGate
 
 WEDGE = {**DIAG, "fix_class": "none", "suspect_commit": None, "root_cause": "api-1 is wedged",
          "actions": [act("delete_pod", "Pod/api-1")]}
 END = {"RESOLVED", "ESCALATED"}
+STOP = END | {"AWAITING_APPROVAL"}
 
 
 async def asked_again(notifier, times=2):
@@ -75,11 +78,11 @@ async def test_notrust_asks_then_deletes_exactly_one_pod(setup):
 
 
 async def test_trust_acts_without_asking_and_counts_as_automatic(setup):
-    m, store, _, notifier, _ = setup(mode="trust")
+    m, store, host, notifier, _ = setup(mode="trust")
     await m.on_signal(sig())
-    inc = await wait_state(store, 1, {"AWAITING_APPROVAL"} | END)
+    inc = await wait_state(store, 1, STOP)
     assert inc["state"] == "RESOLVED" and inc["approver"] == AUTO_APPROVER
-    assert m.actor.ran == ["api-1"] and notifier.approvals == []
+    assert m.actor.ran == ["api-1"] and notifier.approvals == [] and host.bodies == [] and host.merged == []
     assert store.auto_applied_since(0, AUTO_APPROVER) == 1 and store.actions_since(0) == 1
 
 
@@ -197,6 +200,68 @@ async def test_action_after_merge_is_skipped_when_the_rollout_replaced_the_pod(s
     inc = await wait_state(store, 1, END)
     assert inc["state"] == "RESOLVED" and m.actor.ran == []
     assert any(s["name"] == "skipped after merge" for s in store.steps(1))
+
+
+async def test_trust_mixed_fix_still_opens_a_pr_then_acts_after_merge(setup):
+    m, store, host, notifier, _ = setup(diag=MIXED, mode="trust", gate=BlastGate())
+    await m.on_signal(sig())
+    inc = await wait_state(store, 1, STOP)
+    assert inc["state"] == "RESOLVED" and inc["approver"] == AUTO_APPROVER and notifier.approvals == []
+    assert len(host.bodies) == 1 and "**After merge, Devon will:**" in host.bodies[0]
+    assert host.merged == [7] and m.actor.ran == ["api-1"]
+
+
+@pytest.mark.parametrize("mode", ["trust", "notrust"])
+async def test_manifest_fix_with_a_pvc_delete_is_never_applied(setup, mode):
+    diag = {**DIAG, "actions": [act("delete_pvc", "PersistentVolumeClaim/data")]}
+    m, store, host, notifier, llm = setup(diag=diag, mode=mode, gate=BlastGate())
+    await m.on_signal(sig())
+    inc = await wait_state(store, 1, STOP)
+    assert inc["state"] == "ESCALATED"
+    assert host.bodies == [] and host.merged == [] and m.actor.ran == [] and notifier.approvals == []
+    assert NEVER in llm.feedback[1]
+
+
+async def test_mixed_fix_that_fails_the_gate_runs_no_action(setup):
+    m, store, host, notifier, _ = setup(diag=MIXED, mode="trust", gate=FakeGate(ok=False))
+    await m.on_signal(sig())
+    inc = await wait_state(store, 1, STOP)
+    assert inc["state"] == "ESCALATED"
+    assert host.bodies == [] and host.merged == [] and m.actor.ran == [] and notifier.approvals == []
+
+
+@pytest.mark.parametrize("extra", [{"escalate_reason": "application bug, roll back the release"}, {"confidence": 0.5}])
+async def test_action_is_not_run_when_the_model_escalates_or_is_unsure(setup, extra):
+    m, store, host, notifier, _ = setup(diag={**WEDGE, **extra}, mode="trust")
+    await m.on_signal(sig())
+    inc = await wait_state(store, 1, STOP)
+    assert inc["state"] == "ESCALATED" and m.actor.ran == [] and notifier.approvals == []
+
+
+async def test_notrust_switch_stops_an_automatic_cluster_action(setup):
+    m, store, _, notifier, _ = setup(mode="trust")
+    kube_pods = m.kube.pods
+
+    def switch_off_then_read(ns):  # the switch lands while the incident is being handled
+        m.mode = "notrust"
+        return kube_pods(ns)
+    m.kube.pods = switch_off_then_read
+    await m.on_signal(sig())
+    inc = await wait_state(store, 1, STOP)
+    assert inc["state"] == "AWAITING_APPROVAL" and m.actor.ran == [] and "switched off" in inc["trust_reason"]
+
+
+async def test_automatic_actions_share_the_hourly_cap_with_automatic_merges(setup):
+    m, store, _, notifier, _ = setup(mode="trust")
+    m.s.trust_max_auto_per_hour = 1
+    earlier = store.create("demo/web", "demo", "web", "critical", "earlier auto-merged fix", mode="trust")
+    store.update(earlier, approver=AUTO_APPROVER)
+    store.transition(earlier, "APPLYING", "applied automatically in Trust mode")
+    await m.on_signal(sig())
+    iid = earlier + 1
+    inc = await wait_state(store, iid, STOP)
+    assert inc["state"] == "AWAITING_APPROVAL" and m.actor.ran == [] and "limit of 1" in inc["trust_reason"]
+    assert notifier.approvals == [iid]
 
 
 def test_old_database_gets_the_actions_column(tmp_path):

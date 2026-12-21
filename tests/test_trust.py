@@ -141,6 +141,18 @@ async def test_switching_off_stops_an_incident_in_progress(make):  # noqa: F811
     assert host.merged == [] and "switched off" in inc["trust_reason"]
 
 
+async def test_notrust_takes_effect_on_the_next_incident(make):  # noqa: F811
+    m, store, host, notifier = make(gate=BlastGate())
+    m.mode = "trust"
+    await m.on_signal(sig("api"))
+    assert (await wait_state(store, 1, {"AWAITING_APPROVAL", "RESOLVED", "ESCALATED"}))["state"] == "RESOLVED" and host.merged == [7]
+    m.mode = "notrust"  # what /notrust does
+    await m.on_signal(sig("redis"))
+    inc = await wait_state(store, 2, {"AWAITING_APPROVAL", "RESOLVED", "ESCALATED"})
+    assert inc["state"] == "AWAITING_APPROVAL" and inc["mode"] == "notrust" and notifier.approvals == [2]
+    assert host.merged == [7]
+
+
 async def test_parallel_incidents_respect_the_hourly_limit(make):  # noqa: F811
     m, store, host, _ = make(gate=BlastGate())
     m.mode, m.s.trust_max_auto_per_hour = "trust", 1
