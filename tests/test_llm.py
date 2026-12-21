@@ -5,7 +5,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from agent.llm.client import LLM, Usage, extract_json
+from agent.llm.client import LLM, LLMError, Usage, extract_json
 from agent.tools.registry import Tool, ToolRegistry, obj
 
 
@@ -147,3 +147,42 @@ async def test_final_answer_request_has_no_tool_structure():
     assert "tools" not in final and final["response_format"] == {"type": "json_object"}
     assert all(m["role"] in ("system", "user") for m in final["messages"])
     assert "evidence-123" in final["messages"][-1]["content"]  # findings carried over as text
+
+
+def rate_limited(headers, message):
+    import httpx
+    from openai import RateLimitError
+    resp = httpx.Response(429, headers=headers, request=httpx.Request("POST", "http://x"))
+    return RateLimitError(message, response=resp, body=None)
+
+
+def llm_that_raises(err):
+    calls = []
+
+    async def create(**kw):
+        calls.append(kw)
+        raise err
+    client = NS(chat=NS(completions=NS(create=create)))
+    return LLM("http://x", "k", "fast", "smart", client=client), calls
+
+
+async def test_a_daily_limit_hands_over_at_once_and_says_why(monkeypatch):
+    async def no_sleep(s): raise AssertionError("waited for a limit that can't clear in time")
+    monkeypatch.setattr("agent.llm.client.asyncio.sleep", no_sleep)
+    llm, calls = llm_that_raises(rate_limited({"retry-after": "1260"}, "Rate limit reached for model `smart` in organization `org_secret1` "
+        "on tokens per day (TPD): Limit 200000, Used 199000, Requested 4000. Please try again in 21m0s."))
+    with pytest.raises(LLMError) as e:
+        await llm.text("s", "u", smart=True)
+    assert str(e.value) == "rate limit on smart, tokens per day, limit 200000, used 199000, requested 4000; free again in 21 min"
+    assert "org_secret1" not in str(e.value) and len(calls) == 1
+
+
+async def test_a_short_limit_is_retried_then_reported(monkeypatch):
+    waits = []
+
+    async def sleep(s): waits.append(s)
+    monkeypatch.setattr("agent.llm.client.asyncio.sleep", sleep)
+    llm, calls = llm_that_raises(rate_limited({"retry-after": "7"}, "slow down"))
+    with pytest.raises(LLMError, match="rate limit on fast; free again in 7 s"):
+        await llm.text("s", "u")
+    assert len(calls) == 5 and waits == [7, 7, 7, 7]  # no pointless wait after the last try

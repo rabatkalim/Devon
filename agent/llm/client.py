@@ -100,15 +100,34 @@ def _seconds(v: str | None) -> float | None:
     return total if matched else None
 
 
+MAX_WAIT_S = 30.0
+
+
 def rate_limit_wait(response, fallback: float) -> float:
-    """How long to wait after a 429, from the provider's headers when present (capped at 30s)."""
+    """How long to wait after a 429, from the provider's headers when present (capped at MAX_WAIT_S)."""
     headers = getattr(response, "headers", None) or {}
     waits = [w for w in (_seconds(headers.get("retry-after")), _seconds(headers.get("x-ratelimit-reset-tokens")),
                          _seconds(headers.get("x-ratelimit-reset-requests"))) if w is not None]
     wait = max(waits) if waits else fallback
-    return min(max(wait, 0.5), 30.0)
+    return min(max(wait, 0.5), MAX_WAIT_S)
 
 
+def rate_limit_reason(e: RateLimitError, model: str | None) -> str:
+    """Which limit was hit and when it frees up, for the person who takes over. Only known parts of the
+    provider's message: the rest names the account, and this text goes to Telegram and the postmortem."""
+    text, parts = str(e), [f"rate limit on {model}"]
+    if m := re.search(r"(tokens|requests) per (minute|hour|day)", text, re.I):
+        parts.append(m[0].lower())
+    parts += [f"{k.lower()} {v}" for k, v in re.findall(r"\b(Limit|Used|Requested):? (\d+)", text)]
+    wait = retry_after(e)
+    return ", ".join(parts) + (f"; free again in {f'{wait / 60:.0f} min' if wait >= 90 else f'{wait:.0f} s'}" if wait else "")
+
+
+def retry_after(e: RateLimitError) -> float:
+    return _seconds((getattr(getattr(e, "response", None), "headers", None) or {}).get("retry-after")) or 0.0
+
+
+ATTEMPTS = 5
 KEEP_FULL_TOOL_RESULTS = 2
 TRIMMED_TOOL_CHARS = 400
 
@@ -140,7 +159,7 @@ class LLM:
         if self.reasoning_effort and "gpt-oss" in kw.get("model", ""):
             kw.setdefault("extra_body", {})["reasoning_effort"] = self.reasoning_effort
         delay = 2.0
-        for attempt in range(5):
+        for attempt in range(ATTEMPTS):
             started = time.time()
             try:
                 async with self.sem:
@@ -148,8 +167,11 @@ class LLM:
                 usage.add(resp, started)
                 return resp
             except RateLimitError as e:
-                wait = rate_limit_wait(getattr(e, "response", None), delay)
-                log.warning("rate limited on %s, retrying in %.1fs", kw.get("model"), wait)
+                wait, reason = rate_limit_wait(getattr(e, "response", None), delay), rate_limit_reason(e, kw.get("model"))
+                left = ATTEMPTS - 1 - attempt
+                if retry_after(e) > left * MAX_WAIT_S or not left:  # e.g. a daily limit: retrying can't help
+                    raise LLMError(reason) from e
+                log.warning("%s; retrying in %.1fs", reason, wait)
                 await asyncio.sleep(wait)
             except APIConnectionError as e:
                 log.warning("LLM connection error (%s), retrying in %.1fs", e, delay)
