@@ -54,6 +54,11 @@ class Settings(BaseSettings):
     trust_min_confidence: float = Field(0.85, ge=0, le=1)
     trust_max_auto_per_hour: int = Field(3, ge=0)
 
+    # Cluster actions (agent/actions.py): deleting a wedged pod, a failed Job or evicted pods as
+    # devon-actor. Off until the devon-actor identity exists in the cluster.
+    actions_enabled: bool = False
+    max_actions_per_hour: int = Field(5, ge=0)  # incidents fixed by an action; then Devon escalates
+
     # Behaviour.
     agent_host: str = "0.0.0.0"
     agent_port: int = 8088

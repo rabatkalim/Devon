@@ -5,9 +5,9 @@ import asyncio
 import pytest
 
 from agent.config import Settings
-from agent.gate.validate import GateResult
+from agent.gate.validate import GateResult, blast_radius
 from agent.notify.base import approval_card
-from agent.trust import AUTO_APPROVER, approval_reason
+from agent.trust import AUTO_APPROVER, NO_CHANGE, action_approval_reason, approval_reason
 from tests.test_manager import DIAG, FakeGate, FakeLLM, FakeVerifier, make, sig, wait_state  # noqa: F401  (make is a fixture)
 
 GATE = {"passed": True, "checks": [], "blast_radius": ["rolling restart of Deployment/api (2 pods)"]}
@@ -45,6 +45,26 @@ def test_qualifying_fix_needs_no_human(kw):
 ])
 def test_everything_else_needs_a_human(kw, expected):
     assert expected in reason(**kw)
+
+
+def test_a_fix_that_changes_nothing_needs_a_human():
+    assert "changes no live object" in reason(gate={**GATE, "blast_radius": [NO_CHANGE]})
+    assert blast_radius("", "") == [NO_CHANGE]  # the gate's wording and trust.py's must stay the same
+
+
+@pytest.mark.parametrize("kw, expected", [
+    ({}, None),
+    ({"live": "notrust"}, "switched off"),
+    ({"inc": {"reject_reason": "no"}}, "rejected"),
+    ({"confidence": 0.84}, "confidence 0.84"),
+    ({"confidence": "nan"}, "confidence nan"),
+    ({"auto": 3}, "limit of 3"),
+])
+def test_cluster_action_trust_rule(kw, expected):
+    s = Settings(_env_file=None, trust_min_confidence=0.85, trust_max_auto_per_hour=3)
+    why = action_approval_reason(s, kw.get("live", "trust"), kw.get("inc", {}), {"confidence": kw.get("confidence", 0.9)},
+                                 kw.get("auto", 0))
+    assert why is None if expected is None else expected in why
 
 
 class BlastGate(FakeGate):

@@ -1,6 +1,7 @@
 """Cluster-action allowlist: what Devon may delete directly, and what it must never touch."""
 
 import pytest
+from kubernetes.client.exceptions import ApiException
 
 from agent.actions import NEVER, Actor, check
 
@@ -98,10 +99,40 @@ def test_evicted_pods_are_all_cleaned_up():
     assert problems == [] and [s["name"] for s in steps] == ["api-old1", "api-old2"]
 
 
+def test_delete_pod_is_limited_to_the_incident_workload():
+    pods = WEDGED + [pod("web-1", wl="web", ready=False), pod("web-2", wl="web")]
+    assert check([act("delete_pod", "Pod/api-1")], "demo", ["demo"], pods, [], "api")[1] == []
+    steps, problems = check([act("delete_pod", "Pod/web-1")], "demo", ["demo"], pods, [], "api")
+    assert steps == [] and "not to this incident's workload (api)" in problems[0]
+
+
+def test_evicted_cleanup_is_planned_once():
+    pods = WEDGED + [pod("api-old1", evicted=True), pod("api-old2", evicted=True)]
+    twice = [act("delete_evicted_pods", "Namespace/demo"), act("delete_evicted_pods", "Namespace/other")]
+    assert "proposed twice" in run(twice, pods)[1][0]
+    steps, problems = run([act("delete_pod", "Pod/api-old1"), act("delete_evicted_pods", "Namespace/demo")], pods)
+    assert problems == [] and sorted(s["name"] for s in steps) == ["api-old1", "api-old2"]
+
+
 class FakeApi:
-    def __init__(self): self.calls = []
-    def delete_namespaced_pod(self, name, ns, body): self.calls.append(("pod", name, ns, body))
-    def delete_namespaced_job(self, name, ns, body): self.calls.append(("job", name, ns, body))
+    def __init__(self, status=None): self.calls, self.status = [], status
+    def _call(self, *c):
+        self.calls.append(c)
+        if self.status:
+            raise ApiException(status=self.status, reason="refused")
+    def delete_namespaced_pod(self, name, ns, body): self._call("pod", name, ns, body)
+    def delete_namespaced_job(self, name, ns, body): self._call("job", name, ns, body)
+
+
+@pytest.mark.parametrize("status, outcome", [(None, "deleted"), (404, "already gone"), (409, "replaced since the check")])
+def test_actor_reports_what_happened(status, outcome):
+    actor = Actor(FakeApi(status), FakeApi(status))
+    assert outcome in actor.run({"kind": "Pod", "namespace": "demo", "name": "api-1", "uid": "u1"})
+
+
+def test_actor_raises_when_the_api_refuses():
+    with pytest.raises(ApiException):
+        Actor(FakeApi(403), FakeApi(403)).run({"kind": "Job", "namespace": "demo", "name": "migrate", "uid": "u2"})
 
 
 def test_actor_deletes_by_uid():

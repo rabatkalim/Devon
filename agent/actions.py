@@ -11,7 +11,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from kubernetes import client, config
+from kubernetes.client.exceptions import ApiException
 
+from agent.detect import workload_of_pod
 from agent.kube import NAME_RE
 
 ACTIONS = {"delete_pod", "delete_failed_job", "delete_evicted_pods"}
@@ -56,11 +58,18 @@ def _step(kind: str, obj: dict, namespace: str, reason: str) -> dict:
     return {"kind": kind, "namespace": namespace, "name": m["name"], "uid": m.get("uid"), "reason": reason}
 
 
-def check(actions: list, namespace: str, watched: list[str], pods: list[dict], jobs: list[dict]) -> tuple[list[dict], list[str]]:
+def describe(step: dict) -> str:
+    return f"delete {step['kind']}/{step['name']}"
+
+
+def check(actions: list, namespace: str, watched: list[str], pods: list[dict], jobs: list[dict],
+          workload: str | None = None) -> tuple[list[dict], list[str]]:
     """Turn proposed actions into concrete deletions, or explain why not.
 
     `actions` is the model's list of {type, target, reason}; `pods` and `jobs` are a fresh snapshot
-    of `namespace`. Returns (steps, problems); any problem means nothing may be done."""
+    of `namespace`. `workload` is the incident's workload (e.g. "api"): when given, delete_pod may
+    only touch that workload's pods, so text the model read in a log cannot point it at another one.
+    Returns (steps, problems); any problem means nothing may be done."""
     problems: list[str] = []
     steps: list[dict] = []
     if namespace not in watched:
@@ -83,10 +92,12 @@ def check(actions: list, namespace: str, watched: list[str], pods: list[dict], j
         if typ not in ACTIONS:
             problems.append(f"{typ or 'missing type'}: not an allowed action (allowed: {', '.join(sorted(ACTIONS))})")
             continue
-        if (typ, target) in seen:
+        # delete_evicted_pods covers the whole namespace, whatever its target says.
+        once = (typ, "" if typ == "delete_evicted_pods" else target)
+        if once in seen:
             problems.append(f"{typ} {target}: proposed twice")
             continue
-        seen.add((typ, target))
+        seen.add(once)
 
         if typ == "delete_evicted_pods":
             evicted = [p for p in pods if _evicted(p) and not _terminating(p)]
@@ -121,6 +132,10 @@ def check(actions: list, namespace: str, watched: list[str], pods: list[dict], j
         if wl is None:
             problems.append(f"{target}: no controller would recreate it, so deleting it would lose it")
             continue
+        # The incident names its workload by app label or controller name (detect.workload_of_pod).
+        if workload is not None and workload.split("/")[-1] not in (workload_of_pod(pod), wl.split("/", 1)[1]):
+            problems.append(f"{target}: it belongs to {wl}, not to this incident's workload ({workload})")
+            continue
         if wl in touched_workloads:
             problems.append(f"{target}: only one pod of {wl} may be deleted at a time")
             continue
@@ -134,7 +149,11 @@ def check(actions: list, namespace: str, watched: list[str], pods: list[dict], j
         touched_workloads.add(wl)
         steps.append(_step("Pod", pod, namespace, reason))
 
-    return ([], problems) if problems else (steps, [])
+    if problems:
+        return [], problems
+    # A pod named by delete_pod may also be evicted; delete it once.
+    unique = {(s["kind"], s["name"]): s for s in reversed(steps)}
+    return [s for s in steps if unique[(s["kind"], s["name"])] is s], []
 
 
 class Actor:
@@ -149,14 +168,24 @@ class Actor:
         api = config.new_client_from_config(config_file=str(kubeconfig))
         return cls(client.CoreV1Api(api), client.BatchV1Api(api))
 
-    def run(self, step: dict) -> None:
-        """Sync; call via asyncio.to_thread. Raises the API error if the delete is refused."""
-        pre = client.V1Preconditions(uid=step["uid"]) if step.get("uid") else None
-        if step["kind"] == "Pod":
-            self.core.delete_namespaced_pod(step["name"], step["namespace"], body=client.V1DeleteOptions(preconditions=pre))
-        elif step["kind"] == "Job":
-            # Background propagation removes the Job's pods too.
-            self.batch.delete_namespaced_job(step["name"], step["namespace"], body=client.V1DeleteOptions(
-                preconditions=pre, propagation_policy="Background"))
-        else:
+    def run(self, step: dict) -> str:
+        """Sync; call via asyncio.to_thread. Returns what happened. An object that is already gone,
+        or was replaced under the same name, is left alone and is not an error; anything else the
+        API refuses (403, ...) raises."""
+        if step["kind"] not in ("Pod", "Job"):
             raise ValueError(f"unknown step kind {step['kind']!r}")
+        pre = client.V1Preconditions(uid=step["uid"]) if step.get("uid") else None
+        try:
+            if step["kind"] == "Pod":
+                self.core.delete_namespaced_pod(step["name"], step["namespace"], body=client.V1DeleteOptions(preconditions=pre))
+            else:
+                # Background propagation removes the Job's pods too.
+                self.batch.delete_namespaced_job(step["name"], step["namespace"], body=client.V1DeleteOptions(
+                    preconditions=pre, propagation_policy="Background"))
+        except ApiException as e:
+            if e.status == 404:
+                return "already gone"
+            if e.status == 409:
+                return "replaced since the check; left alone"
+            raise
+        return "deleted"
