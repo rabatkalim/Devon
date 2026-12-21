@@ -29,14 +29,33 @@ def _name_ok(*names: str) -> None:
             raise ValueError(f"invalid name {n!r}")
 
 
+CLUSTER_SCOPED = {"nodes", "persistentvolumes", "storageclasses"}
+
+
 def build_tools(kubeconfig: Path, repo: GitRepo, prometheus_url: str, apps_path: str,
-                argocd_ns: str, argocd_app: str, default_ns: str) -> ToolRegistry:
+                argocd_ns: str, argocd_app: str, default_ns: str,
+                allowed_namespaces: list[str] | None = None) -> ToolRegistry:
+    """`allowed_namespaces`: for a namespace-scoped Devon, the only namespaces the tools may read.
+    RBAC refuses the rest anyway; this gives the model a clear answer instead of a 403."""
+
+    def ns_refused(namespace: str) -> str | None:
+        if allowed_namespaces is not None and namespace not in allowed_namespaces:
+            return f"error: this Devon may only read namespace(s) {', '.join(allowed_namespaces)}"
+        return None
 
     async def k8s_get(kind: str, name: str = "", namespace: str = default_ns, label_selector: str = "") -> str:
         res = KINDS.get(kind.lower())
         if not res:
             return f"error: kind must be one of {sorted(set(KINDS))}"
         _name_ok(name, namespace)
+        if allowed_namespaces is not None and res in CLUSTER_SCOPED:
+            return f"error: {kind} is cluster-scoped and not visible to a namespace-scoped Devon; escalate if it matters"
+        if res == "applications.argoproj.io":
+            namespace = argocd_ns  # applications live in the ArgoCD namespace, whatever the model passed
+            if allowed_namespaces is not None and name != argocd_app:
+                return f"error: this Devon may only read ArgoCD application {argocd_app!r}"
+        elif res not in CLUSTER_SCOPED and (refused := ns_refused(namespace)):
+            return refused
         if label_selector and not all(c.isalnum() or c in "=-_.,!/" for c in label_selector):
             return "error: invalid label selector"
         args = ["get", res]
@@ -44,13 +63,15 @@ def build_tools(kubeconfig: Path, repo: GitRepo, prometheus_url: str, apps_path:
             args += [name, "-o", "yaml"]
         else:
             args += ["-o", "wide"] + (["-l", label_selector] if label_selector else [])
-        if res not in ("nodes", "persistentvolumes", "storageclasses"):
+        if res not in CLUSTER_SCOPED:
             args += ["-n", namespace]
         rc, out = await kubectl(kubeconfig, *args)
         return compact_yaml(out) if name and rc == 0 else out
 
     async def k8s_events(namespace: str = default_ns, object_name: str = "") -> str:
         _name_ok(namespace, object_name)
+        if refused := ns_refused(namespace):
+            return refused
         args = ["get", "events", "-n", namespace, "--sort-by=.lastTimestamp"]
         if object_name:
             args += ["--field-selector", f"involvedObject.name={object_name}"]
@@ -61,6 +82,8 @@ def build_tools(kubeconfig: Path, repo: GitRepo, prometheus_url: str, apps_path:
     async def k8s_logs(pod: str, namespace: str = default_ns, container: str = "", previous: bool = False,
                        tail: int = 80) -> str:
         _name_ok(pod, namespace, container)
+        if refused := ns_refused(namespace):
+            return refused
         args = ["logs", pod, "-n", namespace, f"--tail={min(int(tail), 200)}"]
         if container:
             args += ["-c", container]

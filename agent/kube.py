@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 from pathlib import Path
 
@@ -10,11 +11,48 @@ import yaml
 from kubernetes import client, config
 
 NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9.\-]{0,251}[a-z0-9])?$")
+SA_DIR = Path("/var/run/secrets/kubernetes.io/serviceaccount")
+
+
+def in_cluster() -> bool:
+    return bool(os.environ.get("KUBERNETES_SERVICE_HOST"))
+
+
+def kubeconfig_from_token(token_dir: Path, out: Path, namespace: str) -> Path:
+    """Write a kubeconfig for the service account whose token and CA are mounted at `token_dir`.
+
+    Used inside the cluster, so every identity (read, gate, actor, sim) is still a kubeconfig file and
+    `kubectl --kubeconfig` works the same as on a laptop. It points at the token *file*, so a rotated
+    token is picked up without rewriting anything."""
+    token_dir, out = Path(token_dir), Path(out)
+    host, port = os.environ["KUBERNETES_SERVICE_HOST"], os.environ.get("KUBERNETES_SERVICE_PORT", "443")
+    server = f"https://[{host}]:{port}" if ":" in host else f"https://{host}:{port}"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(yaml.safe_dump({
+        "apiVersion": "v1", "kind": "Config", "current-context": "devon",
+        "clusters": [{"name": "in-cluster", "cluster": {"server": server, "certificate-authority": str(token_dir / "ca.crt")}}],
+        "users": [{"name": "sa", "user": {"tokenFile": str(token_dir / "token")}}],
+        "contexts": [{"name": "devon", "context": {"cluster": "in-cluster", "user": "sa", "namespace": namespace}}],
+    }))
+    out.chmod(0o600)
+    return out
+
+
+def ensure_kubeconfig(path: Path, token_dir: Path | None, namespace: str) -> Path:
+    """`path` if it exists (laptop, .work/*.kubeconfig); otherwise, inside the cluster, one generated
+    from the mounted service-account token in `token_dir`. Returns the path to use either way."""
+    path = Path(path)
+    if path.exists() or not in_cluster() or token_dir is None or not (Path(token_dir) / "token").exists():
+        return path
+    return kubeconfig_from_token(Path(token_dir), path, namespace)
 
 
 class Kube:
-    def __init__(self, kubeconfig: Path):
+    def __init__(self, kubeconfig: Path, namespace_scoped: bool = False):
         self.kubeconfig = Path(kubeconfig)
+        # Namespace-scoped: this identity has a Role in its namespace only, so cluster-level objects
+        # (nodes) are not read at all instead of failing with 403 on every sweep.
+        self.namespace_scoped = namespace_scoped
         self.api_client = config.new_client_from_config(config_file=str(self.kubeconfig))
         self.core = client.CoreV1Api(self.api_client)
         self.apps = client.AppsV1Api(self.api_client)
@@ -46,6 +84,8 @@ class Kube:
         return self.plain_list(self.batch.list_namespaced_job(ns))
 
     def nodes(self) -> list[dict]:
+        if self.namespace_scoped:
+            return []
         return self.plain_list(self.core.list_node())
 
     def pvcs(self, ns: str) -> list[dict]:

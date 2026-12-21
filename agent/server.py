@@ -32,8 +32,11 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
         if watchdog:
             health.last_watchdog = time.time()
         health.beat("alerts")
-        # Only alerts about watched namespaces (or nodes) open incidents.
-        sigs = [x for x in sigs if x.namespace in settings.watch_namespaces or x.workload.startswith("node/")]
+        # Only alerts about watched namespaces open incidents. Node alerts too, unless this Devon is
+        # namespace-scoped: it can't see nodes, so another Devon (or a person) owns those.
+        scoped = bool(getattr(settings, "namespace_scoped", False))
+        sigs = [x for x in sigs if x.namespace in settings.watch_namespaces
+                or (x.workload.startswith("node/") and not scoped)]
         for x in sigs:
             await manager.on_signal(x)
         return {"accepted": len(sigs)}
@@ -123,6 +126,9 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
             "watchdog_age_s": round(now - health.last_watchdog) if health.last_watchdog else None,
             "llm": {"base_url": settings.llm_base_url, "fast": settings.model_fast, "smart": settings.model_smart},
             "notifier": notifier_name, "verify_window_s": settings.verify_window_s,
+            "name": getattr(settings, "name", None) or f"devon/{settings.watch_namespaces[0]}",
+            "namespaces": list(settings.watch_namespaces),
+            "namespace_scoped": bool(getattr(settings, "namespace_scoped", False)),
             "mode": getattr(manager, "mode", None) or getattr(settings, "devon_mode", "notrust"),
             "actions_enabled": bool(getattr(settings, "actions_enabled", False)),
         }
