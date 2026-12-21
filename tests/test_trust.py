@@ -155,3 +155,18 @@ async def test_failed_auto_fix_is_rolled_back(make):  # noqa: F811
     await m.on_signal(sig())
     await wait_state(store, 1, {"ESCALATED"})
     assert [t["to_state"] for t in store.transitions(1)][-2:] == ["ROLLED_BACK", "ESCALATED"]
+
+
+@pytest.mark.parametrize("mode, expected", [
+    ("trust", "applied automatically if it qualifies"),
+    ("notrust", "Opened by the devon agent. Approve or reject in Telegram."),
+])
+async def test_pr_body_does_not_ask_for_approval_it_may_not_need(make, mode, expected):  # noqa: F811
+    m, store, host, notifier = make(gate=BlastGate())
+    m.mode = mode
+    bodies = []
+    async def open_pr(branch, title, body): bodies.append(body); return 7, "https://example/pr/7"
+    host.open_pr = open_pr
+    await m.on_signal(sig())
+    await wait_state(store, 1, {"RESOLVED", "ESCALATED", "AWAITING_APPROVAL"})
+    assert expected in bodies[0]

@@ -466,6 +466,10 @@ class IncidentManager:
             await self.notifier.update(inc, f"{e} Verifying the merged fix anyway.")
 
     def _pr_body(self, iid: int, d: dict, fix: dict, gate: dict, plan: list[dict] | None = None) -> str:
+        # Written before the Trust decision, so in Trust mode it must hold for both outcomes.
+        how = ("Trust mode: applied automatically if it qualifies (Devon comments here when it does); "
+               "otherwise approve or reject in Telegram." if self.store.get(iid)["mode"] == "trust"
+               else "Approve or reject in Telegram.")
         ev = "\n".join(f"- {e}" for e in d.get("evidence", [])[:6])
         checks = "\n".join(f"- {'✅' if c['ok'] else '❌'} **{c['name']}**: {c['detail'].splitlines()[0] if c['detail'] else ''}"
                            for c in gate.get("checks", []))
@@ -477,7 +481,7 @@ class IncidentManager:
                 f"**Suspect change:** `{d.get('suspect_commit') or 'n/a'}` {d.get('suspect_change') or ''}\n\n"
                 f"**Evidence:**\n{ev}\n\n**Fix:** {fix.get('summary', '')} (risk: {fix.get('risk', '?')})\n\n"
                 f"**Validation gate:**\n{checks}\n\n**Blast radius:**\n{blast}\n\n{after}"
-                f"Confidence: {d.get('confidence')}{link}\n\n---\nOpened by the devon agent. Approve or reject in Telegram.")
+                f"Confidence: {d.get('confidence')}{link}\n\n---\nOpened by the devon agent. {how}")
 
     async def _apply_and_verify(self, iid: int, number: int, fix: dict, note: str = "",
                                 actions: list | None = None) -> None:
