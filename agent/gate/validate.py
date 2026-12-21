@@ -21,6 +21,7 @@ from pathlib import Path
 
 import yaml
 
+from agent.complexity import Assessment, rendered_scope
 from agent.gate.allowlist import check_fix, parse_quantity, rendered_problems
 from agent.kube import kubectl
 
@@ -31,6 +32,7 @@ class GateResult:
     checks: list[dict] = field(default_factory=list)
     blast_radius: list[str] = field(default_factory=list)
     diff: str = ""
+    scope: Assessment | None = None  # internal candidate, finalized against Git by the manager
 
     def add(self, name: str, ok: bool, detail: str = "", **extra) -> None:
         self.checks.append({"name": name, "ok": ok, "detail": detail[:1500], **extra})
@@ -56,8 +58,9 @@ def unified_diff(old_files: dict[str, str | None], new_files: dict[str, str]) ->
     return "".join(chunks)
 
 
-def _index(rendered: str) -> dict[tuple[str, str], dict]:
-    return {(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(rendered) if isinstance(d, dict)}
+def _index(rendered: str) -> dict[tuple[str, str, str], dict]:
+    return {(d["kind"], d["metadata"]["name"], d["metadata"].get("namespace", "")): d
+            for d in yaml.safe_load_all(rendered) if isinstance(d, dict)}
 
 
 def builtin_policy(rendered: str) -> list[str]:
@@ -144,7 +147,10 @@ class Gate:
                 r.add("policy", not problems, "\n".join(problems) or "built-in policies pass (kyverno CLI not installed)")
 
             if rc_old == 0:
-                r.blast_radius = blast_radius(old_render, new_render)
+                before, after = _index(old_render), _index(new_render)
+                r.blast_radius = _blast_radius(before, after)
+                if r.passed and incident:
+                    r.scope = rendered_scope(before, after, incident)
             await self._simulate(r, rc_old == 0 and old_render, new_render, incident)
         return r
 
@@ -165,7 +171,10 @@ class Gate:
 
 
 def blast_radius(old_render: str, new_render: str) -> list[str]:
-    old, new = _index(old_render), _index(new_render)
+    return _blast_radius(_index(old_render), _index(new_render))
+
+
+def _blast_radius(old: dict, new: dict) -> list[str]:
     out = []
     for key, doc in new.items():
         if key not in old:
