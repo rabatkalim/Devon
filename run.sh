@@ -80,7 +80,8 @@ step "python dependencies and validation tools"
 uv sync -q --python 3.12
 if [ ! -x .work/bin/kubeconform ]; then
   mkdir -p .work/bin
-  curl -sSL "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz" \
+  KC_OS=$(uname -s | tr '[:upper:]' '[:lower:]'); KC_ARCH=$(uname -m); [ "$KC_ARCH" = x86_64 ] && KC_ARCH=amd64; [ "$KC_ARCH" = aarch64 ] && KC_ARCH=arm64
+  curl -sSL "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-$KC_OS-$KC_ARCH.tar.gz" \
     | tar -xz -C .work/bin kubeconform
 fi
 
@@ -239,7 +240,7 @@ fi
 step "local access"
 # kind clusters made by `make up` map these ports already; anywhere else, port-forward.
 PF_PIDS=()
-cleanup() { for p in "${PF_PIDS[@]}"; do kill "$p" 2>/dev/null || true; done; }
+cleanup() { for p in ${PF_PIDS[@]+"${PF_PIDS[@]}"}; do kill "$p" 2>/dev/null || true; done; }
 trap cleanup EXIT
 forward() {  # local-port namespace service remote-port
   if curl -sk -o /dev/null --max-time 2 "http://localhost:$1/" || curl -sk -o /dev/null --max-time 2 "https://localhost:$1/"; then
