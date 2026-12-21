@@ -36,6 +36,11 @@ def utc(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
+def namespace_level(workload: str) -> bool:
+    """Incidents about a whole app or namespace rather than one workload: they echo workload incidents."""
+    return workload.startswith(("argocd/", "alert/"))
+
+
 class Escalate(Exception):
     pass
 
@@ -181,13 +186,13 @@ class IncidentManager:
             await self._to(iid, "DROPPED", "recovered by itself before triage", notify=False)
             return
         await self._to(iid, "TRIAGED", f"still failing after {self.s.debounce_s}s", notify=False)
-        # "ArgoCD app Degraded" just echoes a broken workload in that app; if one is already being
-        # handled in the same namespace, don't spend a model call on the echo.
-        if inc["workload"].startswith("argocd/"):
+        # "ArgoCD app Degraded" or an alert that names no object (TargetDown) just echoes a broken
+        # workload in that namespace; if one is already being handled, don't spend model calls on the echo.
+        if namespace_level(inc["workload"]):
             root = next((o for o in self.store.open_incidents()
-                         if o["id"] != iid and o["namespace"] == inc["namespace"] and not o["workload"].startswith("argocd/")), None)
+                         if o["id"] != iid and o["namespace"] == inc["namespace"] and not namespace_level(o["workload"])), None)
             if root:
-                await self._to(iid, "DROPPED", f"app-level symptom of incident #{root['id']}", notify=False)
+                await self._to(iid, "DROPPED", f"namespace-level symptom of incident #{root['id']}", notify=False)
                 self.store.update(iid, triage={"duplicate_of": root["id"]})
                 return
 

@@ -56,6 +56,33 @@ def _age(v, now: float) -> float | None:
     return None if t is None else now - t
 
 
+# Events that describe a pod's past, not its present.
+PAST_POD_SYMPTOMS = {"ProbeFailing", "CrashLoopBackOff"}
+
+
+def pod_state(pod: dict) -> tuple[bool, float | None, bool]:
+    """(ready, ready_since, terminating) for one pod."""
+    meta, status = pod.get("metadata", {}), pod.get("status") or {}
+    cond = next((c for c in status.get("conditions") or [] if c.get("type") == "Ready"), {})
+    ready = cond.get("status") == "True"
+    return ready, parse_ts(cond.get("lastTransitionTime")) if ready else None, bool(meta.get("deletionTimestamp"))
+
+
+def stale_pod_event(sig: Signal, pods: dict[str, dict]) -> bool:
+    """True if an event signal about a pod no longer describes the cluster: the pod is gone or shutting
+    down, or it failed probes / backed off and has been Ready since. Startup probe failures of a pod
+    that then came up are the usual case; treating them as live made Devon "fix" healthy workloads."""
+    if not sig.obj.startswith("Pod/"):
+        return False
+    pod = pods.get(sig.obj.split("/", 1)[1])
+    if pod is None:
+        return True
+    ready, ready_since, terminating = pod_state(pod)
+    if terminating:
+        return True
+    return sig.symptom in PAST_POD_SYMPTOMS and ready and ready_since is not None and ready_since >= sig.ts
+
+
 def workload_of_pod(pod: dict) -> str:
     """Owning workload name: app label, else owner ReplicaSet minus its hash."""
     meta = pod.get("metadata", {})
@@ -266,7 +293,7 @@ def alert_signals(payload: dict) -> tuple[list[Signal], bool]:
         elif labels.get("node"):
             wl = f"node/{labels['node']}"
         else:
-            wl = name
+            wl = f"alert/{name}"  # names no object: a namespace-level symptom (e.g. TargetDown)
         sev = labels.get("severity", "warning")
         sev = sev if sev in ("info", "warning", "critical") else "warning"
         summary = ann.get("summary") or ann.get("description") or name

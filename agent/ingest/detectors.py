@@ -43,7 +43,9 @@ def scan(kube: Kube, namespaces: list[str], argocd_ns: str, argocd_app: str, wor
     now = time.time()
     out: list[Signal] = []
     for ns in namespaces:
-        for p in kube.pods(ns):
+        pods = kube.pods(ns)
+        by_name = {p["metadata"]["name"]: p for p in pods}
+        for p in pods:
             out += detect.pod_signals(p, now)
         for d in kube.deployments(ns):
             out += detect.deployment_signals(d)
@@ -57,7 +59,7 @@ def scan(kube: Kube, namespaces: list[str], argocd_ns: str, argocd_app: str, wor
                 out.append(s)
         for ev in kube.events(ns):
             s = detect.event_signal(ev, now)
-            if s:
+            if s and not detect.stale_pod_event(s, by_name):
                 out.append(s)
     for n in kube.nodes():
         out += detect.node_signals(n)
