@@ -19,7 +19,7 @@ from pathlib import Path
 
 import yaml
 
-from agent.gate.allowlist import check_fix, parse_quantity
+from agent.gate.allowlist import check_fix, parse_quantity, rendered_problems
 from agent.kube import kubectl
 
 
@@ -98,13 +98,20 @@ class Gate:
             work = Path(tmp) / "repo"
             shutil.copytree(repo_dir, work, ignore=shutil.ignore_patterns(".git"))
             for rel, content in new_files.items():
-                (work / rel).parent.mkdir(parents=True, exist_ok=True)
-                (work / rel).write_text(content)
+                target = (work / rel).resolve()
+                if not target.is_relative_to(work.resolve()):  # check_fix already refuses this; never write outside
+                    r.add("allowlist", False, f"{rel}: path escapes the repository")
+                    return r
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content)
 
             rc_old, old_render = await _run("kubectl", "kustomize", str(repo_dir / self.apps_path))
             rc, new_render = await _run("kubectl", "kustomize", str(work / self.apps_path))
             r.add("render", rc == 0, "kustomize build ok" if rc == 0 else new_render)
             if rc != 0:
+                return r
+            if rc_old == 0 and (extra := rendered_problems(old_render, new_render)):
+                r.add("allowlist", False, "\n".join(extra))
                 return r
 
             kc = self.bin / "kubeconform"
