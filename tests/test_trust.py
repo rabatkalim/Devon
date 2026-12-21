@@ -171,7 +171,7 @@ async def test_failed_auto_fix_is_rolled_back(make):  # noqa: F811
 
 @pytest.mark.parametrize("mode, expected", [
     ("trust", "applied automatically if it qualifies"),
-    ("notrust", "Opened by the devon agent. Approve or reject in Telegram."),
+    ("notrust", "Opened by devon/demo. Approve or reject in Telegram."),
 ])
 async def test_pr_body_does_not_ask_for_approval_it_may_not_need(make, mode, expected):  # noqa: F811
     m, store, host, notifier = make(gate=BlastGate())

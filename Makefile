@@ -10,7 +10,7 @@ KUBECONFORM_VERSION := v0.6.7
 help: ## Show targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
 
-.PHONY: deps tools seed up down kubeconfigs agent agent-offline fake-llm test scenarios chaos-list reset barrage
+.PHONY: deps tools seed up down kubeconfigs agent agent-offline fake-llm test scenarios chaos-list reset barrage shop in-cluster image
 
 deps: ## Install Python dependencies (uv)
 	uv sync --python 3.12
@@ -55,3 +55,12 @@ reset: ## Restore the demo manifests to baseline
 
 barrage: ## Inject one fault per workload at once
 	uv run devon-chaos barrage
+
+shop: ## Add the second namespace (shop/) to the gitops repo (pushes to GITOPS_REPO)
+	uv run devon-chaos add-shop
+
+image: ## Build the agent image devon-agent:0.1.0
+	docker build -t devon-agent:0.1.0 .
+
+in-cluster: ## Run Devon inside the cluster, one release per namespace (demo, shop)
+	./run.sh --in-cluster

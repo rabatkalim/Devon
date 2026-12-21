@@ -1,0 +1,17 @@
+# Keep secrets and local state out of the image.
+.env
+.env.*
+!.env.example
+.work/
+.venv/
+.git/
+.claude/
+CLAUDE.md
+HANDOFF.local.md
+ignore/
+agent-orchestrator/
+tools/
+media/
+design/
+**/__pycache__/
+.pytest_cache/

@@ -481,7 +481,7 @@ class IncidentManager:
                 f"**Suspect change:** `{d.get('suspect_commit') or 'n/a'}` {d.get('suspect_change') or ''}\n\n"
                 f"**Evidence:**\n{ev}\n\n**Fix:** {fix.get('summary', '')} (risk: {fix.get('risk', '?')})\n\n"
                 f"**Validation gate:**\n{checks}\n\n**Blast radius:**\n{blast}\n\n{after}"
-                f"Confidence: {d.get('confidence')}{link}\n\n---\nOpened by the devon agent. {how}")
+                f"Confidence: {d.get('confidence')}{link}\n\n---\nOpened by {self.s.name}. {how}")
 
     async def _apply_and_verify(self, iid: int, number: int, fix: dict, note: str = "",
                                 actions: list | None = None) -> None:

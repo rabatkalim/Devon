@@ -1,0 +1,66 @@
+# One release per watched namespace, all installed in devon-system:
+#   helm install devon-shop deploy/devon -n devon-system --set watchNamespace=shop \
+#     --set argocd.app=shop --set gitops.appsPath=shop
+#
+# Secrets never go in values. Create a Secret with the keys LLM_API_KEY, GITHUB_TOKEN and (optional)
+# TELEGRAM_BOT_TOKEN, and name it in secretName (default: <release>-secrets). Use one Telegram bot per
+# Devon: two agents polling the same bot token take each other's updates.
+
+watchNamespace: demo
+name: ""                    # shown in every message; default devon/<watchNamespace>
+
+image:
+  repository: devon-agent
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+secretName: ""              # default <release>-secrets
+
+gitops:
+  repo: rabatkalim/devon-gitops
+  branch: main
+  appsPath: apps            # folder in the gitops repo with this namespace's manifests
+
+argocd:
+  namespace: argocd
+  app: demo                 # this namespace's ArgoCD Application; the only one this Devon may read
+
+prometheusUrl: http://kps-kube-prometheus-stack-prometheus.monitoring:9090
+alertmanagerUrl: http://kps-kube-prometheus-stack-alertmanager.monitoring:9093
+
+# Synthetic checks, "namespace/service:port/path=workload", comma separated. Empty = the agent's default.
+probes: ""
+
+llm:
+  baseUrl: https://api.groq.com/openai/v1
+  modelFast: qwen/qwen3.8-27b
+  modelSmart: openai/gpt-oss-20b
+  reasoningEffort: low
+
+mode: notrust               # notrust | trust
+actions:
+  enabled: false            # creates the devon-actor identity (delete pods and Jobs in watchNamespace)
+
+telegram:
+  chatId: ""
+  approvers: ""             # comma-separated user IDs / @usernames
+
+verifyWindowS: 180
+publicUrl: ""               # scoreboard address for links, e.g. http://localhost:8089
+# Other Devons' scoreboards for the fleet view at /fleet, comma separated
+# (e.g. http://devon-shop.devon-system:8088). This Devon is always included.
+fleetPeers: ""
+
+extraEnv: {}                # any other setting from .env.example, e.g. { DEBOUNCE_S: "20" }
+
+persistence:
+  enabled: false            # false: incident history lives in an emptyDir and is lost on restart
+  size: 1Gi
+  storageClass: ""
+
+resources:
+  requests: { cpu: 50m, memory: 192Mi }
+  limits: { memory: 512Mi }
+
+service:
+  port: 8088

@@ -1,0 +1,11 @@
+# Second team's namespace for "one Devon per namespace". Same demo image as apps/, different names,
+# no NodePorts (nothing collides with demo) and no PVC (redis uses emptyDir).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: shop
+resources:
+  - namespace.yaml
+  - redis
+  - cart
+  - storefront
+  - monitoring
