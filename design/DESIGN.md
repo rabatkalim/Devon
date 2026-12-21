@@ -255,6 +255,8 @@ Fix paths must be plain relative paths (no `..`), checked before anything is wri
 
 Extra limits outside the gate: confidence below `MIN_CONFIDENCE` (0.7) escalates instead of proposing a fix, and the agent opens at most `MAX_PRS_PER_HOUR` (5) PRs.
 
+**Commit check (every incident, no model call).** `GitRepo.check_suspect` looks up the commit the model blames: it must be in the deployed history, be older than the problem and have changed this service's files. A failed or impossible check doesn't stop the fix; it is shown on the approval card, the PR and the scoreboard, and Trust mode never applies that fix. A real cause in another service's files fails the check too unless the evidence pack included them, so a person decides.
+
 **Blind second opinion (Trust mode, simple fixes only).** When every other Trust check has passed, `agent/second_opinion.py` sends the same evidence pack to `MODEL_FAST` in a fresh call that is told nothing about the first diagnosis. Plain code then requires the same suspect commit and fix class (or, for a cluster action, the same stuck pod, no suspect commit and no manifest fix). After the call Devon checks again: Trust is still on, the hourly limit isn't reached, and neither this workload's manifests (or a kustomization) nor the target pod changed meanwhile. The research behind it, and its limits, are in the [README](../README.md#research-basis).
 
 ---

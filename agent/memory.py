@@ -6,6 +6,10 @@ the cause, what fixed it, and what was refused (a human rejection with its reaso
 failure, a revert). recall() finds the lessons that match a new incident by plain overlap scoring,
 no embeddings, so it's predictable and easy to explain why #5 was recalled.
 
+The cause is the model's own words, so each lesson says how far to believe it (cause_status):
+"confirmed" (a fix based on it was applied and the service stayed healthy), "disproved" (a fix based
+on it was applied and did not help) or "unconfirmed" (it was never tested).
+
 Rules: standing instructions from approvers: every rejection reason becomes one, and approvers can
 add (/remember) or drop (/forget) them in Telegram. Both are added after the evidence pack, as evidence
 from this team's history; the prompt says current evidence wins when they disagree.
@@ -24,7 +28,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS lessons (
   id INTEGER PRIMARY KEY AUTOINCREMENT, incident_id INTEGER UNIQUE, ts REAL,
   namespace TEXT, workload TEXT, symptoms TEXT, files TEXT, fix_class TEXT,
-  outcome TEXT, root_cause TEXT, worked TEXT, failed TEXT, duration REAL);
+  outcome TEXT, root_cause TEXT, worked TEXT, failed TEXT, duration REAL, cause_status TEXT);
 CREATE TABLE IF NOT EXISTS rules (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, namespace TEXT, text TEXT, who TEXT,
   source TEXT, incident_id INTEGER, active INTEGER DEFAULT 1);
@@ -33,6 +37,8 @@ MAX_RULES = 20          # newest first; older rules drop out of the prompt (stil
 MAX_RULE_CHARS = 300
 # What differs between repeats of the same incident: PR numbers, times, pod names, a CronJob's run number.
 _VARIES = re.compile(r"PR #\d+|\b(?:\d+m)?\d+s\b|\b[Pp]od[/ ]\S+|-\d{6,}\b")
+CAUSE_WORDS = {"confirmed": "Cause (confirmed)", "unconfirmed": "Suspected cause (unconfirmed)",
+               "disproved": "Suspected cause (disproved: its fix did not help)"}
 MIN_SCORE = 4           # e.g. same workload + one shared symptom, or two shared symptoms/files
 
 
@@ -54,6 +60,10 @@ class Memory:
         self.store = store
         with store._lock:
             store._db.executescript(SCHEMA)
+            if "cause_status" not in {r[1] for r in store._db.execute("PRAGMA table_info(lessons)")}:
+                store._db.execute("ALTER TABLE lessons ADD COLUMN cause_status TEXT")  # databases from before labels
+                store._db.execute("UPDATE lessons SET cause_status = CASE outcome WHEN 'resolved' THEN 'confirmed' "
+                                  "WHEN 'rolled_back' THEN 'disproved' ELSE 'unconfirmed' END")
 
     # ------------------------------------------------------------------ writing
     def record(self, iid: int) -> dict | None:
@@ -66,6 +76,11 @@ class Memory:
         tr = self.store.transitions(iid)
         rolled_back = any(t["to_state"] == "ROLLED_BACK" for t in tr)
         outcome = "resolved" if inc["state"] == "RESOLVED" else ("rolled_back" if rolled_back else "escalated")
+        # A cluster action that didn't help has nothing to revert, so it escalates straight from VERIFYING.
+        if outcome == "resolved":
+            cause = "unconfirmed" if (d.get("commit_check") or {}).get("status") == "failed" else "confirmed"
+        else:
+            cause = "disproved" if any(t["to_state"] == "VERIFYING" for t in tr) or rolled_back else "unconfirmed"
 
         failed: list[str] = []
         for t in tr:
@@ -100,13 +115,13 @@ class Memory:
             "files": sorted((fix.get("new_files") or {}).keys()),
             "fix_class": _short(d.get("fix_class"), 40), "outcome": outcome,
             "root_cause": _short(d.get("root_cause"), 300), "worked": worked, "failed": failed[:5],
-            "duration": ((inc["resolved"] or time.time()) - inc["created"]),
+            "cause_status": cause, "duration": ((inc["resolved"] or time.time()) - inc["created"]),
         }
         self.store._x("INSERT OR REPLACE INTO lessons(incident_id, ts, namespace, workload, symptoms, files, fix_class,"
-                      " outcome, root_cause, worked, failed, duration) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                      " outcome, root_cause, worked, failed, duration, cause_status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                       (iid, lesson["ts"], lesson["namespace"], lesson["workload"], json.dumps(lesson["symptoms"]),
                        json.dumps(lesson["files"]), lesson["fix_class"], outcome, lesson["root_cause"], worked,
-                       json.dumps(lesson["failed"]), lesson["duration"]))
+                       json.dumps(lesson["failed"]), lesson["duration"], cause))
         return lesson
 
     def backfill(self, limit: int = 500) -> int:
@@ -165,7 +180,7 @@ class Memory:
         scored.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
         found: dict[tuple, tuple[int, dict]] = {}
         for score, _, _, les in scored:
-            key = (les["workload"], tuple(les["symptoms"]), tuple(les["files"]), les["fix_class"], les["outcome"],
+            key = (les["workload"], tuple(les["symptoms"]), tuple(les["files"]), les["fix_class"], les["outcome"], les["cause_status"],
                    _VARIES.sub("", les["worked"]),
                    tuple(_VARIES.sub("", f) for f in les["failed"]))
             if key in found:
@@ -185,7 +200,7 @@ class Memory:
                 ids.append(les["incident_id"])
                 line = (f"- #{les['incident_id']} {les['workload']} ({', '.join(les['symptoms'][:4]) or 'n/a'}"
                         f"{', same result %d times' % les['times'] if les['times'] > 1 else ''}) -> "
-                        f"{les['outcome']}. {'Latest cause' if les['times'] > 1 else 'Cause'}: {les['root_cause'] or 'n/a'}")
+                        f"{les['outcome']}. {CAUSE_WORDS[les['cause_status']]}: {les['root_cause'] or 'n/a'}")
                 if les["worked"]:
                     line += f" What fixed it: {les['worked']}."
                 for f in les["failed"][:3]:
@@ -208,7 +223,7 @@ def explain(store, inc: dict) -> dict | None:
     recalled = (inc.get("diagnosis") or {}).get("recalled") or []
     by_id = {les["incident_id"]: les for les in Memory(store).lessons()} if recalled else {}
     times = {int(n): int(t) for n, t in re.findall(r"^- #(\d+) .*?, same result (\d+) times\)", step["detail"], re.M)}
-    lessons = [{**{k: by_id[n][k] for k in ("incident_id", "workload", "namespace", "outcome", "root_cause", "worked", "failed", "ts")},
+    lessons = [{**{k: by_id[n][k] for k in ("incident_id", "workload", "namespace", "outcome", "root_cause", "worked", "failed", "ts", "cause_status")},
                 "times": times.get(n, 1)}
                for n in recalled if n in by_id]
     rules = re.findall(r"^- \[\d+\] (.+)$", step["detail"].partition("## Team rules")[2], re.M)

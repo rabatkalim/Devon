@@ -42,6 +42,12 @@ def sim_check(gate: dict | None) -> dict | None:
     return next((c for c in (gate or {}).get("checks") or [] if c.get("name") == "simulation"), None)
 
 
+def commit_warning(d: dict) -> str:
+    """Markdown added after the blamed commit when git doesn't back it."""
+    check = d.get("commit_check") or {}
+    return f"\n\n**Commit check {check['status']}:** {check['detail']}" if check.get("status") in ("failed", "unknown") else ""
+
+
 def utc(ts: float) -> str:
     return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
@@ -473,10 +479,14 @@ class IncidentManager:
         diagnosis["proposed_fix"] = result["fix"] if isinstance(result.get("fix"), dict) else {}
         # From git, never from the model: naming the wrong person would be worse than naming nobody.
         diagnosis["suspect_author"] = await self.repo.commit_author(diagnosis.get("suspect_commit"))
+        # Checked in git too: a commit that can't be the cause is shown to the approver and never auto-applied.
+        diagnosis["commit_check"] = await self.repo.check_suspect(base, diagnosis.get("suspect_commit"), old_files, inc["created"])
         diagnosis["recalled"] = recalled  # past incidents Devon's memory put in front of the model
         self.store.update(iid, triage=triage, severity=result.get("severity") or inc["severity"],
                           diagnosis={k: v for k, v in diagnosis.items() if k != "proposed_fix"})
         self.store.add_step(iid, "diagnosis", "investigate+fix", json.dumps(result)[:4000])
+        if check := diagnosis["commit_check"]:
+            self.store.add_step(iid, "commit_check", check["status"], check["detail"])
         return diagnosis, old_files, base, pack
 
     async def _manifests_moved(self, base: str, files: dict[str, str]) -> str | None:
@@ -725,7 +735,7 @@ class IncidentManager:
         after = ("**After merge, Devon will:**\n" + "\n".join(f"- {describe(s)}: {s.get('reason') or ''}" for s in plan)
                  + "\n\n") if plan else ""
         return (f"## Incident #{iid}\n\n**Root cause:** {d.get('root_cause')}\n\n"
-                f"**Suspect change:** `{d.get('suspect_commit') or 'n/a'}` {d.get('suspect_change') or ''}\n\n"
+                f"**Suspect change:** `{d.get('suspect_commit') or 'n/a'}` {d.get('suspect_change') or ''}{commit_warning(d)}\n\n"
                 f"**Evidence:**\n{ev}\n\n**Fix:** {fix.get('summary', '')} (risk: {fix.get('risk', '?')})\n\n"
                 f"**Validation gate:**\n{checks}\n\n**Blast radius:**\n{blast}\n\n{after}"
                 f"**Complexity** · {describe_assessment(fix)}\n\n"
@@ -791,7 +801,7 @@ class IncidentManager:
                 f"{d.get('root_cause', '')}\n\n"
                 f"## Timeline (UTC)\n{timeline}\n\n"
                 f"## Root cause\n{d.get('root_cause', 'n/a')}\n\n"
-                f"Caused by commit `{d.get('suspect_commit') or 'n/a'}`: {d.get('suspect_change') or 'n/a'}\n\n"
+                f"Caused by commit `{d.get('suspect_commit') or 'n/a'}`: {d.get('suspect_change') or 'n/a'}{commit_warning(d)}\n\n"
                 f"Evidence:\n{evidence}\n\n"
                 f"## Fix\n{fix.get('title', 'n/a')} ({inc.get('pr_url') or 'no PR'}), {approval}{merged}. "
                 f"{fix.get('summary', '')}\n\n{actions}"
