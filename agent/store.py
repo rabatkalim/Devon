@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS incidents (
   pr_url TEXT, pr_number INTEGER, merge_sha TEXT,
   approver TEXT, reject_reason TEXT, outcome TEXT,
   attempts INTEGER DEFAULT 0, tokens INTEGER DEFAULT 0, llm_ms INTEGER DEFAULT 0, llm_calls INTEGER DEFAULT 0,
-  mode TEXT DEFAULT 'notrust', trust_reason TEXT
+  mode TEXT DEFAULT 'notrust', trust_reason TEXT, actions TEXT
 );
 CREATE TABLE IF NOT EXISTS transitions (
   incident_id INTEGER, from_state TEXT, to_state TEXT, ts REAL, note TEXT);
@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS steps (
 CREATE INDEX IF NOT EXISTS idx_inc_key ON incidents(key, state);
 """
 
-JSON_COLS = {"triage", "diagnosis", "fix", "gate"}
+JSON_COLS = {"triage", "diagnosis", "fix", "gate", "actions"}
 
 
 class Store:
@@ -49,7 +49,8 @@ class Store:
         with self._lock:
             self._db.executescript(SCHEMA)
             # Databases created before these columns existed.
-            for col in ("llm_calls INTEGER DEFAULT 0", "mode TEXT DEFAULT 'notrust'", "trust_reason TEXT"):
+            for col in ("llm_calls INTEGER DEFAULT 0", "mode TEXT DEFAULT 'notrust'", "trust_reason TEXT",
+                        "actions TEXT"):
                 try:
                     self._db.execute(f"ALTER TABLE incidents ADD COLUMN {col}")
                 except sqlite3.OperationalError:
@@ -144,6 +145,11 @@ class Store:
     def auto_applied_since(self, since: float, approver: str) -> int:
         return self._x("SELECT COUNT(DISTINCT i.id) FROM incidents i JOIN transitions t ON t.incident_id=i.id"
                        " WHERE i.approver=? AND t.to_state='APPLYING' AND t.ts>=?", (approver, since)).fetchone()[0]
+
+    def actions_since(self, since: float) -> int:
+        """Incidents with cluster actions that started applying since `since`."""
+        return self._x("SELECT COUNT(DISTINCT i.id) FROM incidents i JOIN transitions t ON t.incident_id=i.id"
+                       " WHERE i.actions IS NOT NULL AND t.to_state='APPLYING' AND t.ts>=?", (since,)).fetchone()[0]
 
     @staticmethod
     def _row(row) -> dict | None:
