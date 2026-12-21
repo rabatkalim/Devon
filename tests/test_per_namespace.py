@@ -124,6 +124,14 @@ def test_fleet_page_is_served(monkeypatch):
     assert r.status_code == 200 and "All Devons" in r.text
 
 
+def test_board_shows_the_logo_and_the_logo_is_served(monkeypatch):
+    c = fleet_client(monkeypatch, ["http://shop:8088"])
+    # An absolute address: the same page is served at /, /board and /d/<key>/.
+    assert '<img src="/logo.png"' in c.get("/board").text and '<img src="/logo.png"' in c.get("/d/shop/").text
+    r = c.get("/logo.png")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content.startswith(b"\x89PNG")
+
+
 def test_front_page_lets_you_choose_only_when_there_is_a_choice(monkeypatch):
     many, one = fleet_client(monkeypatch, ["http://shop:8088"]), fleet_client(monkeypatch, [])
     assert "Choose a Devon" in many.get("/").text and "Choose a Devon" not in one.get("/").text

@@ -43,7 +43,7 @@ ol, ul { list-style: none; }
 /* top bar */
 .top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; padding: 12px 24px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 700; color: var(--ink); text-decoration: none; }
-.brand svg { width: 30px; height: 30px; }
+.brand img { width: 73px; height: 34px; }
 .back { display: inline-flex; align-items: center; gap: 8px; padding: 6px 0; font-weight: 600; text-decoration: none; }
 .back:hover span { text-decoration: underline; }
 .back svg { width: 10px; height: 17px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
@@ -256,9 +256,7 @@ dialog h2 { font-size: 22px; line-height: 1.3; margin-bottom: 8px; }
 <header class="top">
   <a class="back" id="back" href="/" hidden data-help="All Devons" data-text="Back to the list, to open another Devon."><svg viewBox="0 0 12 20" aria-hidden="true"><path d="M10 2 2 10l8 8"/></svg><span>All Devons</span><em hidden></em></a>
   <a class="brand" id="brand" href="#">
-    <svg viewBox="0 0 30 30" aria-hidden="true" fill="none" stroke-width="3.4" stroke-linecap="round">
-      <path d="M3 8h5" stroke="var(--healthy)"/><path d="M8 8h14" stroke="var(--broken)"/><path d="M22 8h5" stroke="var(--healthy)"/>
-      <path d="M8 8c0 10 2 14 7 14s7-4 7-14" stroke="var(--devon)"/></svg>
+    <img src="/logo.png" alt="" width="73" height="34">
     <span id="who">Devon</span></a>
   <nav class="views" aria-label="Pages"><a href="#" id="to-incidents" data-help="Incidents" data-text="What broke, the fix Devon proposes, and the button to approve it.">Incidents</a><a href="#overview" id="to-overview" data-help="Overview" data-text="How things went over a period: what was fixed, how fast, and why things broke.">Overview</a><a href="#ask" id="to-ask" data-help="Ask" data-text="Type a question about past problems and fixes. Asking never changes anything.">Ask</a></nav>
   <span class="status" id="status" role="status">Connecting…</span>
