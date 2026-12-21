@@ -20,6 +20,9 @@ def approval_reason(s: Settings, live_mode: str, inc: dict, diagnosis: dict, fix
         return "a human rejected an earlier fix for this incident"
     if not gate.get("passed"):
         return "the validation gate did not pass"
+    check = diagnosis.get("commit_check") or {}
+    if check.get("status") in ("failed", "unknown"):
+        return f"the blamed commit did not pass its check: {check['detail']}"
     # With SIMULATE on, the sandbox must have proved both the diagnosis and the fix. A fix it could not
     # simulate (PVC faults, sandbox unavailable) goes to a human. With SIMULATE off, nothing changes.
     sim = next((c for c in gate.get("checks", []) if c.get("name") == "simulation"), None)

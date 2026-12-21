@@ -57,6 +57,7 @@ class FakeRepo:
     async def show(self, sha): return "diff"
     async def restores_previous(self, *a): return True
     async def commit_author(self, sha): return {"name": "Dana", "ts": 1} if sha == "abc1234" else None
+    async def check_suspect(self, base, sha, files, at): return {"status": "passed", "detail": "ok"} if sha else None
     async def changed_since(self, base, path): return []
     async def commit_branch(self, *a): return "branchsha"
     async def revert(self, sha, msg): return "revertsha"

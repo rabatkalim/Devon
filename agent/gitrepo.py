@@ -103,6 +103,36 @@ class GitRepo:
         except (GitError, ValueError, OSError):
             return None
 
+    async def check_suspect(self, base: str, suspect, files, detected_at: float) -> dict | None:
+        """Is the commit the model blames a plausible cause? Plain git facts, no model: it is part of the deployed
+        history, it is older than the problem, and it changed one of `files` (this service's manifests).
+        None when no commit is blamed. "failed" means a fact is wrong; "unknown" means git could not answer."""
+        if suspect is None or (isinstance(suspect, str) and suspect.strip().lower() in ("", "null", "none", "n/a")):
+            return None
+
+        def result(status: str, detail: str) -> dict:
+            return {"status": status, "detail": detail}
+        if not (isinstance(suspect, str) and re.fullmatch(r"[0-9a-f]{7,40}", suspect)):
+            return result("failed", "the blamed commit is not a valid commit id")
+        short = suspect[:8]
+        try:
+            if not SHA_RE.fullmatch(base):
+                raise GitError("invalid base revision")
+            # Answers from the deployed history only, so a commit on an unmerged branch doesn't count.
+            history = (await self.git("rev-list", base)).split()
+            sha = next((c for c in history if c.startswith(suspect)), None)
+            if sha is None:
+                return result("failed", f"commit {short} is not in the deployed history")
+            if int((await self.git("show", "-s", "--format=%ct", sha)).strip()) > detected_at + 60:
+                return result("failed", f"commit {short} was made after the problem started")
+            # Against the first parent, so a merge commit counts as everything it brought in.
+            changed = (await self.git("show", "--first-parent", "-m", "--format=", "--name-only", "--no-renames", sha)).split("\n")
+        except (GitError, ValueError, OSError) as e:
+            return result("unknown", f"git could not check commit {short} ({type(e).__name__})")
+        if not set(changed) & set(files):
+            return result("failed", f"commit {short} changed none of this service's files")
+        return result("passed", f"commit {short} is deployed, is older than the problem and changed this service's files")
+
     async def restores_previous(self, base: str, suspect: str, path: str, before: str, after: str,
                                 detected_at: float, lookback_s: int) -> bool:
         """Verify the proposed edit against immutable Git objects, independently of the model's account."""

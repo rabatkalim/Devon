@@ -114,7 +114,7 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
             "transitions": [{"to": t["to_state"], "ts": t["ts"], "note": t["note"]} for t in tr],
             # Enough of the diagnosis that the board can show the "why" without opening the incident.
             "suspect_commit": d.get("suspect_commit"), "suspect_change": d.get("suspect_change"),
-            "suspect_author": d.get("suspect_author"),
+            "suspect_author": d.get("suspect_author"), "commit_check": d.get("commit_check"),
             "confidence": confidence(d.get("confidence")), "fix_class": d.get("fix_class"),
             "fix_confidence": confidence(fix.get("confidence")),
             "complexity": assessment.get("level"), "complexity_reason": assessment.get("reason"),

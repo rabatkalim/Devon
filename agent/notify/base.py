@@ -53,6 +53,8 @@ def approval_card(inc: dict, web_url: str = "", name: str = "") -> str:
     ]
     if d.get("suspect_commit"):
         lines.append(f"<b>Caused by:</b> commit <code>{e(str(d['suspect_commit'])[:8])}</code>: {e(d.get('suspect_change') or '')}")
+    if (check := d.get("commit_check") or {}).get("status") in ("failed", "unknown"):
+        lines.append(f"⚠️ <b>Commit check {e(check['status'])}:</b> {e(check['detail'])}")
     if d.get("recalled"):
         lines.append("🧠 <b>Remembered:</b> " + ", ".join(f"#{int(i)}" for i in d["recalled"][:3])
                      + " (similar past incidents Devon used)")

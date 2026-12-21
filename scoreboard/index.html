@@ -363,11 +363,16 @@ const TOOL = {k8s_get: "Inspecting resources", k8s_events: "Reading events", k8s
   git_log: "Reading recent commits", git_show: "Reading a commit", read_manifest: "Reading manifests",
   argocd_status: "Checking ArgoCD", runbook_search: "Searching runbooks"};
 const STEP = {evidence: "Collected the evidence", diagnosis: "Named the cause and wrote a fix", gate: "Ran the safety checks",
-  simulation: "Tried it in the sandbox", memory: "Looked up similar past incidents", postmortem: "Wrote the postmortem"};
+  simulation: "Tried it in the sandbox", commit_check: "Checked the blamed commit in git", memory: "Looked up similar past incidents", postmortem: "Wrote the postmortem"};
 // Trust mode: a second model call diagnosed the same evidence without seeing the first answer.
 const SECOND = {agreed: ["healthy", "A blind second opinion agreed on the cause"], disagreed: ["broken", "A blind second opinion did not agree on the cause"], unavailable: ["muted", "The blind second opinion could not be completed"]};
 const SECOND_HELP = ["Blind second opinion", "Before applying a fix by itself, Devon asks the AI again with the same evidence but without showing the first answer. Unless both agree, a person decides."];
 const secondRow = (i) => { const [tone, words] = SECOND[i.second_opinion] || []; return tone ? check(tone, words, SECOND_HELP) : ""; };
+// Plain git facts about the commit the model blames; not another model's opinion.
+const COMMIT = {passed: ["healthy", "The blamed commit checks out in git"], failed: ["broken", "The blamed commit does not check out"], unknown: ["muted", "The blamed commit could not be checked"]};
+const COMMIT_HELP = ["Commit check", "Devon looks the blamed commit up in git: it must be live, be older than the problem and have changed this service's files. If not, the cause may be wrong and a person always decides."];
+const commitRow = (i) => { const c = i.commit_check, [tone, words] = COMMIT[c?.status] || []; return tone ? check(tone, c.status === "passed" ? words : `${words}: ${esc(c.detail)}`, COMMIT_HELP) : ""; };
+const doubted = (i) => i.commit_check?.status === "failed";
 const stepText = (s) => s.kind === "tool" ? TOOL[s.name] || `Running ${s.name}` : s.kind === "action" ? `Cluster action: ${s.name}` : s.kind === "second_opinion" ? SECOND[s.name]?.[1] || "Asked for a blind second opinion" : STEP[s.kind] || sentence(`${s.kind} ${s.name}`);
 
 const help = (title, text) => ` data-help="${esc(title)}" data-text="${esc(text)}"`;
@@ -498,9 +503,9 @@ function graphHtml(i, W) {
     s += "</g>";
   });
   const sha = i.suspect_commit ? String(i.suspect_commit).slice(0, 7) : "", who = i.suspect_author;
-  s += `<g${help(sha ? `Commit ${sha}` : "Something broke", sha ? `The change that caused this problem${i.suspect_change ? `: ${i.suspect_change}` : ""}. ${who ? `Made by ${who.name}, ${stamp(who.ts)}.` : "Git does not say who made it."}` : "Devon has not yet found the change that caused this.")}><rect class="hit" stroke="none" x="${small ? 0 : x0 - 14}" y="0" width="${small ? 180 : 190}" height="${top + 12}"/><circle class="broken" cx="${x0}" cy="${top}" r="10"/><text class="c broken" x="${small ? 4 : x0 - 10}" y="14">${sha ? `Commit ${esc(sha)}${who && !small ? ` by ${esc(who.name.length > 28 ? `${who.name.slice(0, 27)}…` : who.name)}` : ""} broke it` : "Something broke"}</text></g>`;
+  s += `<g${help(sha ? `Commit ${sha}` : "Something broke", sha ? `${doubted(i) ? "The change Devon blames, but git does not back this up" : "The change that caused this problem"}${i.suspect_change ? `: ${i.suspect_change}` : ""}. ${who ? `Made by ${who.name}, ${stamp(who.ts)}.` : "Git does not say who made it."}` : "Devon has not yet found the change that caused this.")}><rect class="hit" stroke="none" x="${small ? 0 : x0 - 14}" y="0" width="${small ? 180 : 190}" height="${top + 12}"/><circle class="broken" cx="${x0}" cy="${top}" r="10"/><text class="c broken" x="${small ? 4 : x0 - 10}" y="14">${sha ? `Commit ${esc(sha)}${who && !small ? ` by ${esc(who.name.length > 28 ? `${who.name.slice(0, 27)}…` : who.name)}` : ""} ${doubted(i) ? "is blamed" : "broke it"}` : "Something broke"}</text></g>`;
   if (fixed) s += `<g${help("Healthy again", `The fix went live and worked. From problem to fix: ${dur(i.duration)}.`)}><rect class="hit" stroke="none" x="${x1 - 60}" y="0" width="${W - x1 + 60}" height="${top + 12}"/><circle class="healthy" cx="${x1}" cy="${top}" r="10"/><text class="c healthy" x="${W - 4}" y="14" text-anchor="end">Healthy after ${dur(i.duration)}</text></g>`;
-  const label = `${sha ? `Commit ${sha}${who ? ` by ${who.name}` : ""} broke it. ` : ""}${stateOf(i)[0]}. Step ${Math.min(now + 1, 6)} of 6: ${STATIONS[Math.min(now, 5)]}.`;
+  const label = `${sha ? `Commit ${sha}${who ? ` by ${who.name}` : ""} ${doubted(i) ? "is blamed" : "broke it"}. ` : ""}${stateOf(i)[0]}. Step ${Math.min(now + 1, 6)} of 6: ${STATIONS[Math.min(now, 5)]}.`;
   return `<svg viewBox="0 0 ${W} 150" role="img" aria-label="${esc(label)}">${s}</svg>`;
 }
 
@@ -532,7 +537,8 @@ function leftHtml(i) {
 
 function proofHtml(i) {
   const g = detail?.gate, rows = [];
-  if (!g?.checks?.length) return "";
+  if (i.commit_check && i.commit_check.status !== "passed") rows.push(commitRow(i));
+  if (!g?.checks?.length) return rows.length ? `<ul class="checks">${rows.join("")}</ul>` : "";
   const sim = g.checks.find(c => c.name === "simulation"), ran = g.checks.filter(c => c !== sim), bad = ran.filter(c => !c.ok), left = ran.filter(c => c.ok && wasSkipped(c)).length, rest = ran.length - left;
   if (sim?.reproduced && sim.fixed) rows.push(check("healthy", "This fix worked in a sandbox copy", ["Sandbox test", CHECK_HELP.simulation]));
   else if (sim?.skipped) rows.push(check("muted", "Not tried in a sandbox", ["Sandbox test", `The fix was not tried on a copy first. ${sentence(sim.detail)}`]));
@@ -574,6 +580,7 @@ function panelHtml(i) {
   return `<section class="panel"><h2>${esc(stateOf(i)[0])}</h2><p>${esc(doing)}</p>${proof ? `<div class="after">${proof}</div>` : ""}${why && i.approver === "devon (trust)" ? `<p class="after">${why}</p>` : ""}</section>`;
 }
 
+const LESSON_CAUSE = {confirmed: "Cause confirmed: the fix worked", unconfirmed: "Cause not confirmed: only a guess", disproved: "Cause disproved: its fix did not help"};
 const LESSON = {resolved: ["Fixed", "healthy"], escalated: ["Handed to an engineer", "broken"], rolled_back: ["Fix undone", "broken"]};
 // Why Devon chose this: its own reason, given together with the fix, next to the past incidents and rules it was shown.
 function whyHtml(d) {
@@ -582,12 +589,12 @@ function whyHtml(d) {
   const reason = f.why || f.summary || (d.state === "ESCALATED" ? d.escalate_reason : "") || (d.fix_title ? "Devon gave no separate reason for this fix." : "Devon has not chosen a fix yet.");
   const facts = [...no, d.suspect_commit && check("muted", `Traced to commit <code>${esc(String(d.suspect_commit).slice(0, 7))}</code>${d.suspect_author ? ` by ${esc(d.suspect_author.name)}` : ""}${d.suspect_change ? `: ${esc(d.suspect_change)}` : ""}`),
     d.confidence != null && check("muted", `${pct(d.confidence)} sure of the cause${d.fix_confidence != null ? `, ${pct(d.fix_confidence)} sure of the fix` : ""}`, ["How sure Devon is", `The AI model's own estimate, not a guarantee. Below ${pct(d.trust_min_confidence)}, Devon always asks a person.`]),
-    secondRow(d), d.complexity_reason && check("muted", esc(d.complexity_reason), [LEVEL[d.complexity] || "Level", LEVEL_HELP[d.complexity] || ""]), d.trust_reason && check("muted", `Needs approval: ${esc(d.trust_reason)}`)].filter(Boolean);
+    commitRow(d), secondRow(d), d.complexity_reason && check("muted", esc(d.complexity_reason), [LEVEL[d.complexity] || "Level", LEVEL_HELP[d.complexity] || ""]), d.trust_reason && check("muted", `Needs approval: ${esc(d.trust_reason)}`)].filter(Boolean);
   const good = past.filter(l => l.outcome === "resolved").length;
   const lead = !past.length ? "Nothing similar has happened before, so Devon chose from the evidence alone." : `Before choosing, Devon looked at ${plural(past.length, "similar past problem")}. ${good === past.length ? (good === 1 ? "It was fixed." : "All were fixed.") : `${good} of ${past.length} ${good === 1 ? "was" : "were"} fixed.`}`;
   return `<div tabindex="0" role="region" aria-label="Why this fix"><h2>${d.fix_title ? "Why this fix" : "Why no fix yet"}</h2><p class="lead">${esc(reason)}</p><ul class="checks">${facts.join("")}</ul></div>
     <div tabindex="0" role="region" aria-label="What happened before"><h2>What happened before</h2><p>${lead}</p><ul>${past.map(l => { const [words, tone] = LESSON[l.outcome] || [l.outcome, "muted"];
-      return `<li><button class="q ${tone}" data-pick="${l.incident_id}" data-key="l${l.incident_id}"><i aria-hidden="true"></i><b>${esc(l.workload)} #${l.incident_id}${l.times > 1 ? `, ${l.times} times` : ""}</b><time>${new Date(l.ts * 1000).toLocaleDateString("en-GB", {day: "numeric", month: "short"})}</time><span>${esc(words)}${l.worked ? `: ${esc(l.worked)}` : ""}</span>${l.failed.slice(0, 2).map(x => `<span>Did not work: ${esc(x)}</span>`).join("")}</button></li>`; }).join("")}</ul></div>
+      return `<li><button class="q ${tone}" data-pick="${l.incident_id}" data-key="l${l.incident_id}"><i aria-hidden="true"></i><b>${esc(l.workload)} #${l.incident_id}${l.times > 1 ? `, ${l.times} times` : ""}</b><time>${new Date(l.ts * 1000).toLocaleDateString("en-GB", {day: "numeric", month: "short"})}</time><span>${esc(words)}${l.worked ? `: ${esc(l.worked)}` : ""}</span>${LESSON_CAUSE[l.cause_status] ? `<span>${LESSON_CAUSE[l.cause_status]}</span>` : ""}${l.failed.slice(0, 2).map(x => `<span>Did not work: ${esc(x)}</span>`).join("")}</button></li>`; }).join("")}</ul></div>
     <div tabindex="0" role="region" aria-label="Team rules"><h2${help("Team rules", "Standing instructions from your team. Devon reads them before every fix.")}>Team rules it was given</h2>${rules.length ? `<ul class="plain">${rules.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : "<p>No team rules yet.</p>"}<p class="dim">Rejecting a fix with a reason adds a rule. In Telegram, approvers add one with /remember.</p></div>`;
 }
 
@@ -602,7 +609,7 @@ function evidenceHtml(d) {
   return `<div tabindex="0" role="region" aria-label="What Devon saw">${cause.length > 130 ? `<h2>Cause</h2><p>${esc(cause)}</p>` : ""}<h2>What Devon saw</h2><ul class="plain">${seen || "<li>Still collecting evidence.</li>"}</ul>
       <h2>First signs</h2><ul class="plain">${d.signals.slice(0, 8).map(s => `<li>${esc(s.source)}: ${esc(s.summary)}</li>`).join("") || "<li>None</li>"}</ul></div>
     <div tabindex="0" role="region" aria-label="Timeline"><h2>Timeline</h2><ol class="steps">${steps}</ol></div>
-    <div tabindex="0" role="region" aria-label="Checks and details">${checks ? `<h2>Safety checks</h2><ul class="checks">${checks}</ul>` : ""}<h2>Details</h2><dl class="facts">${f.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl></div>`;
+    <div tabindex="0" role="region" aria-label="Checks and details">${checks || d.commit_check ? `<h2>Safety checks</h2><ul class="checks">${commitRow(d)}${checks}</ul>` : ""}<h2>Details</h2><dl class="facts">${f.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl></div>`;
 }
 
 let drawn = {};
