@@ -127,6 +127,13 @@ def retry_after(e: RateLimitError) -> float:
     return _seconds((getattr(getattr(e, "response", None), "headers", None) or {}).get("retry-after")) or 0.0
 
 
+def invalid_json(e: APIStatusError) -> bool:
+    """Strict JSON mode on Groq: the model wrote something that isn't valid JSON, and the provider sends a
+    400 instead of the text. That is a bad answer, not a bad request, so it is worth asking again."""
+    return e.status_code == 400 and (getattr(e, "code", None) == "json_validate_failed"
+                                     or "failed to validate json" in str(e).lower())
+
+
 ATTEMPTS = 5
 KEEP_FULL_TOOL_RESULTS = 2
 TRIMMED_TOOL_CHARS = 400
@@ -177,6 +184,12 @@ class LLM:
                 log.warning("LLM connection error (%s), retrying in %.1fs", e, delay)
                 await asyncio.sleep(delay)
             except APIStatusError as e:
+                if kw.get("response_format") and invalid_json(e):
+                    # Without strict mode we get the text itself: extract_json accepts JSON wrapped in prose,
+                    # and _json_answer can ask for a correction.
+                    log.warning("%s wrote invalid JSON; asking again without strict JSON mode", kw.get("model"))
+                    del kw["response_format"]
+                    continue
                 if e.status_code >= 500:
                     await asyncio.sleep(delay)
                 elif e.status_code == 400 and "tool" in str(e).lower() and attempt == 0 and kw.get("tools"):
@@ -189,14 +202,16 @@ class LLM:
 
     async def json(self, system: str, user: str, smart: bool = False, usage: Usage | None = None) -> dict:
         """Single call that must return a JSON object. One repair attempt."""
-        usage = usage or Usage()
-        model = self.model_smart if smart else self.model_fast
+        return await self._json_answer(self.model_smart if smart else self.model_fast, system, user, usage or Usage())
+
+    async def _json_answer(self, model: str, system: str, user: str, usage: Usage) -> dict:
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": user}]
         resp = await self._create(usage, model=model, messages=msgs, response_format={"type": "json_object"})
         text = resp.choices[0].message.content or ""
         try:
             return extract_json(text)
         except ValueError as e:
+            log.warning("%s did not return JSON (%s); asking for a correction", model, e)
             msgs += [{"role": "assistant", "content": text},
                      {"role": "user", "content": f"That was not a valid JSON object ({e}). Reply with only the JSON object."}]
             resp = await self._create(usage, model=model, messages=msgs, response_format={"type": "json_object"})
@@ -257,10 +272,4 @@ class LLM:
         prompt = (f"{user}\n\nFindings from your investigation so far:\n" + "\n\n".join(findings)[-12000:] +
                   "\n\nNo more tools are available. Give your final answer now as a single JSON object "
                   "matching the required schema, nothing else.")
-        resp = await self._create(usage, model=self.model_smart, response_format={"type": "json_object"},
-                                  messages=[{"role": "system", "content": system + "\n\n" + UNTRUSTED_NOTE},
-                                            {"role": "user", "content": prompt}])
-        try:
-            return extract_json(resp.choices[0].message.content or "")
-        except ValueError as e:
-            raise LLMError(f"investigation did not end with JSON: {e}") from e
+        return await self._json_answer(self.model_smart, system + "\n\n" + UNTRUSTED_NOTE, prompt, usage)
