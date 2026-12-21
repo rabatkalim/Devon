@@ -78,6 +78,7 @@ ol, ul { list-style: none; }
 .q time { font-size: 14px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .q span { grid-column: 2 / -1; font-size: 14px; color: var(--ink-2); }
 .broken { --c: var(--broken); } .healthy { --c: var(--healthy); } .you { --c: var(--you-line); } .devon { --c: var(--devon); } .muted { --c: var(--future); }
+a.q { color: inherit; text-decoration: none; }
 .queue-foot { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 14px 10px 4px; }
 .link { border: 0; background: transparent; padding: 4px 0; color: var(--devon); text-decoration: underline; text-underline-offset: 3px; font-size: 15px; }
 
@@ -274,6 +275,7 @@ dialog h2 { font-size: 22px; line-height: 1.3; margin-bottom: 8px; }
 <div class="shell" id="shell">
   <nav class="queue" id="side" aria-label="Incidents">
     <div id="queue"></div>
+    <div id="prs"></div>
     <div class="queue-foot">
       <button class="link" id="clear" hidden data-help="Clear closed" data-text="Hides closed incidents from this list. Nothing is deleted, and you can show them again.">Clear closed</button>
       <button class="link" id="restore" hidden></button>
@@ -974,6 +976,18 @@ new ResizeObserver(() => { if (view === "overview") renderOverview(); if (view =
 new ResizeObserver(() => { if (data) drawGraph(data.incidents.find(i => i.id === sel) || null); }).observe($("#graph"));
 
 // Links in Telegram and in pull requests point at #incident-N; #overview and #ask are the other two pages.
+// Developers' pull requests Devon tried in a sandbox before anyone merged them (PREMERGE=true).
+const PR_STATE = {breaks: ["broken", "Would break"], safe: ["healthy", "No breakage found"], unknown: ["muted", "Not tested"]};
+async function pullRequests() {
+  try {
+    const p = await (await fetch(`${BASE}/api/premerge`)).json();
+    put("prs", !p.enabled || !p.checks.length ? "" : `<h2${help("Pull requests", "Devon runs each open pull request in a throwaway copy next to today's version, before anyone merges it.")}>Pull requests checked before merge</h2><ul>${p.checks.slice(0, 5).map(c => {
+      const [tone, words] = PR_STATE[c.state] || PR_STATE.unknown, tag = /^https:\/\//.test(c.url) ? ["a", ` href="${esc(c.url)}" target="_blank" rel="noopener"`] : ["div", ""];
+      return `<li><${tag[0]} class="q ${tone}"${tag[1]}${help(`#${c.pr} ${c.title}`, `${sentence(c.detail)}.${c.incident_id ? ` Incident #${c.incident_id} failed the same way.` : ""}${c.author ? ` Proposed by ${c.author}.` : ""}`)}><i aria-hidden="true"></i><b>${esc(c.title)}</b><time>#${c.pr}</time><span>${words}${c.state === "breaks" ? ` ${esc(c.workload)}` : ""}</span></${tag[0]}></li>`;
+    }).join("")}</ul>`);
+  } catch { /* the board itself reports a lost connection */ }
+}
+
 // The way back to the list, with how many decisions wait at the other Devons.
 async function others() {
   try {
@@ -999,6 +1013,7 @@ route();
 refresh();
 setInterval(refresh, 2000); setInterval(tick, 1000);
 others(); setInterval(others, 15000);
+pullRequests(); setInterval(pullRequests, 15000);
 </script>
 </body>
 </html>

@@ -33,7 +33,7 @@ MAX_OVERVIEW_HOURS = 30 * 24
 OPEN_LIMIT = 10  # open incidents listed per Devon in the fleet view
 # What the board of another Devon may call through this one (/d/<key>/api/...): the board's own calls and nothing
 # else, so not /alerts or /metrics. The other Devon still checks its own API_TOKEN.
-PEER_PATHS = {"GET": re.compile(r"incidents(/\d+)?|overview|mode|health"),
+PEER_PATHS = {"GET": re.compile(r"incidents(/\d+)?|overview|premerge|mode|health"),
               "POST": re.compile(r"incidents/(clear|restore|\d+/(approve|reject|explain|clear))|mode|ask")}
 PEER_HEADERS = ("authorization", "x-devon-token", "content-type")
 
@@ -195,6 +195,13 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
     @app.post("/api/incidents/{iid}/explain", dependencies=write)
     async def explain(iid: int):
         return {"message": await manager.explain(iid)}
+
+    @app.get("/api/premerge")
+    async def premerge():
+        """Latest pre-merge result of each pull request (agent/premerge.py)."""
+        items = store.premerge_list()
+        return {"enabled": bool(getattr(settings, "premerge", False)), "checks": items,
+                "caught": sum(1 for i in items if i["state"] == "breaks")}
 
     @app.get("/api/mode")
     async def get_mode():

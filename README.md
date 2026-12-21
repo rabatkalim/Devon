@@ -54,6 +54,13 @@ uv run devon-chaos inject oom-limit     # or: make barrage
 make reset                              # back to baseline when done
 ```
 
+With `PREMERGE=true`, propose a change instead of pushing it, and Devon checks the pull request before merge:
+
+```bash
+uv run devon-chaos propose memory-100   # repeats the oom-limit mistake with other numbers: red
+uv run devon-chaos propose memory-256   # a sound limit: green
+```
+
 Approve the fix in Telegram, or on the scoreboard page if Telegram isn't configured.
 
 ### No API key yet?
@@ -111,6 +118,7 @@ A typical incident is **one call of about 4–5K tokens**; the scoreboard API re
 - Every proposed change is diffed field by field against an allowlist (`agent/gate/allowlist.py`); anything else never reaches a human. An image may move to another tag, never to another registry or repository. Fix paths must be plain relative paths, a network kustomization may only list NetworkPolicy files the same fix creates, and on the rendered output a fix may only add or remove NetworkPolicies.
 - The commit the model blames is checked in git, without a model call: it must be in the deployed history, be older than the problem and have changed this service's files. If not, the approval card, the PR and the scoreboard say so, and Trust mode never applies the fix.
 - With `SIMULATE=true` (off by default) each fix is first tried in two throwaway namespaces, the current manifests and the fixed ones side by side (`agent/simulate.py`): the problem must reproduce and the fix must remove it, or the result goes back to the model. This runs as `devon-sim`, which a built-in ValidatingAdmissionPolicy (`infra/rbac/sim.yaml`) confines to `devon-sim-*` namespaces; the agent refuses to simulate if that policy isn't in force. In Trust mode a fix is applied automatically only if the sandbox proved it.
+- With `PREMERGE=true` (off by default) Devon also tests every open pull request on the gitops repo in that sandbox, `main` next to `main` with the PR merged in (`agent/premerge.py`), and reports on the PR whether it would break a workload, naming a past incident with the same failure. It uses no model call and never merges, closes or edits a developer's PR. A PR runs before review, so forks, web addresses and unusual fields in a kustomization, images from a repository `main` doesn't use and pods with node access are refused. It warns; blocking the merge needs branch protection that requires the `devon/pre-merge` status. `GITHUB_TOKEN` needs *Commit statuses* write for the status; without it Devon only comments.
 - In the cluster (`./run.sh --in-cluster`, Helm chart `deploy/devon`) there is one Devon per namespace, each with Roles in its own namespace only (and read access to its own ArgoCD Application): no ClusterRole, no Secrets.
 - `API_TOKEN` protects approve, reject and clear on the scoreboard, and `WEBHOOK_TOKEN` protects the alert webhook. Both are empty by default (fine on a laptop; the agent warns); set them before the page is reachable from other machines.
 - Logs and events are passed to the model as data, and the model's tools cannot write.

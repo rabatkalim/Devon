@@ -73,10 +73,11 @@ async def main() -> None:
                         s.argocd_app, ns, allowed_namespaces=s.watch_namespaces if s.namespace_scoped else None)
     llm = LLM(s.llm_base_url, s.llm_api_key, s.model_fast, s.model_smart, s.llm_reasoning_effort, s.llm_max_concurrency)
     simulator = None
-    if s.simulate:
+    if s.simulate or s.premerge:
         from agent.simulate import Simulator
         simulator = Simulator(s.kubeconfig_sim, s.probes, s.sim_window_s, s.sim_healthy_s, max_age_s=s.sim_max_age_s)
-    gate = Gate(s.kubeconfig_gate, s.watch_namespaces[0], s.policies_dir, s.bin_dir, s.gitops_apps_path, simulator)
+    gate = Gate(s.kubeconfig_gate, s.watch_namespaces[0], s.policies_dir, s.bin_dir, s.gitops_apps_path,
+                simulator if s.simulate else None)
     web_url = _web_url(s)
     if s.telegram_bot_token and s.telegram_chat_id:
         from agent.notify.telegram import TelegramNotifier
@@ -86,8 +87,8 @@ async def main() -> None:
         notifier, notifier_name = ConsoleNotifier(name=s.name), "web"
     verifier = Verifier(kube, store, s.watch_namespaces, s.argocd_namespace, s.argocd_app, s.alertmanager_url,
                         is_ancestor=repo.is_ancestor)
-    manager = IncidentManager(s, store, llm, tools, repo, GitHubHost(s.gitops_repo, s.github_token, s.gitops_branch),
-                              gate, notifier, kube, verifier, web_url)
+    githost = GitHubHost(s.gitops_repo, s.github_token, s.gitops_branch)
+    manager = IncidentManager(s, store, llm, tools, repo, githost, gate, notifier, kube, verifier, web_url)
     manager.recover_after_restart()
 
     health = DetectorHealth()
@@ -110,6 +111,10 @@ async def main() -> None:
     if simulator:
         from agent.simulate import run_sim_sweep
         bg.append(asyncio.create_task(run_sim_sweep(simulator, s.sweep_interval_s)))
+
+    if s.premerge:
+        from agent.premerge import PreMerge, run_premerge
+        bg.append(asyncio.create_task(run_premerge(PreMerge(s, store, repo, githost, simulator, notifier), s.premerge_poll_s)))
 
     app = create_app(manager, store, health, s, notifier_name)
     server = uvicorn.Server(uvicorn.Config(app, host=s.agent_host, port=s.agent_port, log_level="warning"))

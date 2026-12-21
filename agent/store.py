@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS signals (
   incident_id INTEGER, source TEXT, symptom TEXT, severity TEXT, summary TEXT, evidence TEXT, ts REAL);
 CREATE TABLE IF NOT EXISTS steps (
   incident_id INTEGER, ts REAL, kind TEXT, name TEXT, detail TEXT);
+CREATE TABLE IF NOT EXISTS premerge (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, pr INTEGER, head_sha TEXT, tree TEXT, state TEXT, detail TEXT,
+  workload TEXT, symptoms TEXT, incident_id INTEGER, title TEXT, url TEXT, author TEXT, seconds REAL);
 CREATE INDEX IF NOT EXISTS idx_inc_key ON incidents(key, state);
 CREATE INDEX IF NOT EXISTS idx_sig_inc ON signals(incident_id);
 CREATE INDEX IF NOT EXISTS idx_tr_inc ON transitions(incident_id);
@@ -192,6 +195,24 @@ class Store:
         """Incidents with cluster actions that started applying since `since`."""
         return self._x("SELECT COUNT(DISTINCT i.id) FROM incidents i JOIN transitions t ON t.incident_id=i.id"
                        " WHERE i.actions IS NOT NULL AND t.to_state='APPLYING' AND t.ts>=?", (since,)).fetchone()[0]
+
+    # pre-merge checks of developers' pull requests (agent/premerge.py)
+    def premerge_add(self, pr: int, head_sha: str, tree: str, state: str, detail: str, workload: str,
+                     symptoms: list[str], incident_id: int | None, title: str, url: str, author: str, seconds: float) -> None:
+        self._x("INSERT INTO premerge(ts,pr,head_sha,tree,state,detail,workload,symptoms,incident_id,title,url,author,seconds)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (time.time(), pr, head_sha, tree, state, detail, workload, json.dumps(symptoms), incident_id, title, url,
+                 author, seconds))
+
+    def premerge_last(self, pr: int) -> dict | None:
+        row = self._x("SELECT * FROM premerge WHERE pr=? ORDER BY id DESC LIMIT 1", (pr,)).fetchone()
+        return dict(row) if row else None
+
+    def premerge_list(self, limit: int = 20) -> list[dict]:
+        """The latest result of each pull request, newest first."""
+        rows = self._x("SELECT * FROM premerge WHERE id IN (SELECT MAX(id) FROM premerge GROUP BY pr)"
+                       " ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [{**dict(r), "symptoms": json.loads(r["symptoms"] or "[]")} for r in rows]
 
     @staticmethod
     def _row(row) -> dict | None:

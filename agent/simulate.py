@@ -101,6 +101,7 @@ def rewrite(rendered: str, namespace: str) -> tuple[list[dict], list[str]]:
             meta.pop("annotations", None)
         if kind == "Service":
             spec = d.setdefault("spec", {})
+            spec.pop("externalIPs", None)  # would pull real traffic for those addresses into the sandbox
             if spec.get("type") in ("NodePort", "LoadBalancer"):
                 spec["type"] = "ClusterIP"
                 for p in spec.get("ports") or []:
