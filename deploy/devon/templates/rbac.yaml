@@ -1,0 +1,117 @@
+{{- $fn := include "devon.fullname" . }}
+{{- $ns := .Values.watchNamespace }}
+# Everything is a Role in the watched namespace: no ClusterRole, no access to other namespaces,
+# no Secrets. Bound to identities that live in the release namespace (devon-system).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fn }}-read
+  namespace: {{ $ns }}
+  labels: {{- include "devon.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, events, services, endpoints, configmaps, persistentvolumeclaims, replicationcontrollers]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [services/proxy]     # synthetic probes go through the API server
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets, daemonsets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies, ingresses]
+    verbs: [get, list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+  - apiGroups: [monitoring.coreos.com]
+    resources: [podmonitors, servicemonitors, prometheusrules]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fn }}-read
+  namespace: {{ $ns }}
+  labels: {{- include "devon.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $fn }}-read }
+subjects:
+  - { kind: ServiceAccount, name: {{ $fn }}-agent, namespace: {{ .Release.Namespace }} }
+  - { kind: ServiceAccount, name: {{ $fn }}-gate, namespace: {{ .Release.Namespace }} }
+---
+# The gate's write verbs, used only with --dry-run=server.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fn }}-gate-dryrun
+  namespace: {{ $ns }}
+  labels: {{- include "devon.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["", apps, networking.k8s.io, monitoring.coreos.com]
+    resources: [configmaps, services, persistentvolumeclaims, deployments, statefulsets,
+                networkpolicies, podmonitors, prometheusrules]
+    verbs: [get, list, create, update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fn }}-gate-dryrun
+  namespace: {{ $ns }}
+  labels: {{- include "devon.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $fn }}-gate-dryrun }
+subjects: [{ kind: ServiceAccount, name: {{ $fn }}-gate, namespace: {{ .Release.Namespace }} }]
+---
+# This namespace's ArgoCD Application only. With resourceNames, list/watch work only with a
+# metadata.name field selector, which is what the agent sends when NAMESPACE_SCOPED=true.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fn }}-argocd-app
+  namespace: {{ .Values.argocd.namespace }}
+  labels: {{- include "devon.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    resourceNames: [{{ .Values.argocd.app | quote }}]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fn }}-argocd-app
+  namespace: {{ .Values.argocd.namespace }}
+  labels: {{- include "devon.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $fn }}-argocd-app }
+subjects: [{ kind: ServiceAccount, name: {{ $fn }}-agent, namespace: {{ .Release.Namespace }} }]
+{{- if .Values.actions.enabled }}
+---
+# Cluster actions (agent/actions.py): delete pods and Jobs, nothing else. Never PVCs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fn }}-actor
+  namespace: {{ $ns }}
+  labels: {{- include "devon.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, delete]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fn }}-actor
+  namespace: {{ $ns }}
+  labels: {{- include "devon.labels" . | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $fn }}-actor }
+subjects: [{ kind: ServiceAccount, name: {{ $fn }}-actor, namespace: {{ .Release.Namespace }} }]
+{{- end }}

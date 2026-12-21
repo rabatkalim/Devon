@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Devon fleet</title>
+<style>
+:root {
+  --bg: #f5f5f7; --surface: #ffffff; --ink: #1d1d1f; --ink-2: #6e6e73; --ink-3: #86868b; --line: rgba(0,0,0,.08);
+  --link: #0066cc; --ok: #248a3d; --ok-soft: rgba(52,199,89,.14); --bad: #d70015; --bad-soft: rgba(255,59,48,.12);
+  --human: #c93400; --live: #0071e3; --live-soft: rgba(0,113,227,.1);
+  --shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 28px rgba(0,0,0,.06);
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #000; --surface: #1c1c1e; --ink: #f5f5f7; --ink-2: #a1a1a6; --ink-3: #8e8e93; --line: rgba(255,255,255,.1);
+    --link: #2997ff; --ok: #30d158; --ok-soft: rgba(48,209,88,.16); --bad: #ff453a; --bad-soft: rgba(255,69,58,.16);
+    --human: #ff9f0a; --live: #2997ff; --live-soft: rgba(41,151,255,.14); --shadow: 0 0 0 1px rgba(255,255,255,.06);
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 var(--font); -webkit-font-smoothing: antialiased; }
+a { color: var(--link); text-decoration: none; }
+header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 20px 16px 8px; max-width: 1100px; margin: 0 auto; }
+h1 { font-size: 26px; margin: 0; letter-spacing: -0.02em; }
+header .sub { color: var(--ink-2); font-size: 14px; }
+header a { margin-left: auto; font-size: 14px; }
+main { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 14px;
+  padding: 8px 16px 32px; max-width: 1100px; margin: 0 auto; }
+.devon { background: var(--surface); border-radius: 16px; box-shadow: var(--shadow); padding: 16px; min-width: 0; }
+.devon h2 { font-size: 18px; margin: 0; font-family: var(--mono); letter-spacing: 0; overflow-wrap: anywhere; }
+.meta { color: var(--ink-2); font-size: 13px; margin: 2px 0 12px; }
+.pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 99px; margin-left: 6px; }
+.pill.ok { color: var(--ok); background: var(--ok-soft); } .pill.bad { color: var(--bad); background: var(--bad-soft); }
+.pill.live { color: var(--live); background: var(--live-soft); }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+.stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+.stat span { color: var(--ink-3); font-size: 12px; }
+ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+li { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
+li .state { font-family: var(--mono); font-size: 12px; color: var(--human); }
+li .why { color: var(--ink-2); font-size: 13px; display: block; }
+.empty { color: var(--ink-3); font-size: 14px; padding-top: 8px; }
+.err { color: var(--bad); font-size: 13px; font-family: var(--mono); overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Devon fleet</h1>
+  <span class="sub" id="sub">loading…</span>
+  <a href="/">← this Devon's scoreboard</a>
+</header>
+<main id="fleet"></main>
+<script>
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const mins = s => s == null ? "–" : s < 90 ? `${Math.round(s)}s` : `${Math.round(s / 60)}m`;
+
+function card(d) {
+  if (!d.ok) return `<section class="devon"><h2>${esc(d.url)}</h2><p class="err">unreachable: ${esc(d.error)}</p></section>`;
+  const st = d.stats || {};
+  const open = (d.open || []).map(i => `<li>#${i.id} <b>${esc(i.workload)}</b> <span class="state">${esc(i.state)}</span>
+      <span class="why">${esc(i.root_cause || i.title)}</span></li>`).join("");
+  const link = d.url ? `<a href="${esc(d.url)}">open</a>` : "";
+  return `<section class="devon">
+    <h2>${esc(d.name)}<span class="pill ${st.open ? "bad" : "ok"}">${st.open ? st.open + " open" : "healthy"}</span>
+      <span class="pill live">${esc(d.mode || "")}</span></h2>
+    <div class="meta">namespace ${esc((d.namespaces || []).join(", "))} ${link}</div>
+    <div class="stats">
+      <div class="stat"><b>${st.resolved ?? 0}</b><span>resolved</span></div>
+      <div class="stat"><b>${st.escalated ?? 0}</b><span>escalated</span></div>
+      <div class="stat"><b>${mins(st.mttr_s)}</b><span>MTTR</span></div>
+      <div class="stat"><b>${((st.tokens || 0) / 1000).toFixed(1)}k</b><span>tokens</span></div>
+    </div>
+    ${open ? `<ul>${open}</ul>` : `<p class="empty">No open incidents.</p>`}
+  </section>`;
+}
+
+async function load() {
+  try {
+    const r = await fetch("/api/fleet");
+    const {devons} = await r.json();
+    document.getElementById("fleet").innerHTML = devons.map(card).join("");
+    const down = devons.filter(d => !d.ok).length;
+    document.getElementById("sub").textContent =
+      `${devons.length} Devon${devons.length === 1 ? "" : "s"}${down ? `, ${down} unreachable` : ""} · updated ${new Date().toLocaleTimeString()}`;
+  } catch (e) {
+    document.getElementById("sub").textContent = "could not load /api/fleet: " + e;
+  }
+}
+load();
+setInterval(load, 5000);
+</script>
+</body>
+</html>
