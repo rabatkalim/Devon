@@ -12,12 +12,13 @@ import httpx
 import hmac
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel
 
 from agent.complexity import confidence
 from agent.detect import alert_signals
 from agent.kube import token_hours_left
+from agent import metrics as devon_metrics
 from agent.store import TERMINAL
 
 log = logging.getLogger("devon.server")
@@ -164,6 +165,21 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
             raise HTTPException(400, "mode must be trust or notrust")
         message = await manager.set_mode(m.mode, m.who or "web")
         return {"mode": manager.mode, "message": message}
+
+    @app.get("/metrics")
+    async def prometheus_metrics():
+        mode = getattr(manager, "mode", None) or getattr(settings, "devon_mode", "notrust")
+        text = await asyncio.to_thread(devon_metrics.render, store, health, settings, mode)
+        return PlainTextResponse(text, media_type="text/plain; version=0.0.4")
+
+    @app.get("/healthz")
+    async def liveness():
+        """For the liveness probe: fails when a detector has gone silent, so Kubernetes restarts a Devon
+        that is up but no longer watching (a hung watch stream, a stuck thread), not only one that crashed."""
+        stale = devon_metrics.stale_detectors(health.last_run, time.time())
+        if stale:
+            return JSONResponse({"ok": False, "stale_detectors": stale}, status_code=503)
+        return {"ok": True}
 
     @app.get("/api/health")
     async def healthz():
