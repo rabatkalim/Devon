@@ -283,7 +283,8 @@ class IncidentManager:
             proposed = proposed if isinstance(proposed, list) else []
             no_manifest_fix = diagnosis.get("fix_class") in (None, "none")
             if diagnosis["confidence"] is None:
-                raise Escalate("Diagnosis confidence is missing or invalid. A human needs to investigate.")
+                raise Escalate(f"{diagnosis.get('root_cause') or 'No root cause given.'} Needs a human: the model "
+                               "gave no valid diagnosis confidence.")
             low_confidence = diagnosis["confidence"] < self.s.min_confidence
             if proposed and no_manifest_fix and not diagnosis.get("escalate_reason") and not low_confidence:
                 # Runtime-state problem: nothing to change in git, so no PR.
