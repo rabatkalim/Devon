@@ -126,7 +126,7 @@ def test_repeats_are_one_lesson_with_a_count_and_leave_room_for_others():
     mem.record(other)
     hits = [les for _, les in mem.recall("demo", "api", {"OOMKilled"})]
     assert sorted((les["outcome"], les["times"]) for les in hits) == [("escalated", 1), ("resolved", 4)]
-    assert "happened 4 times" in mem.evidence("demo", "api", {"OOMKilled"})[0]
+    assert "same result 4 times" in mem.evidence("demo", "api", {"OOMKilled"})[0]
 
 
 def test_stuck_pods_with_different_names_are_one_lesson():
@@ -137,6 +137,36 @@ def test_stuck_pods_with_different_names_are_one_lesson():
         store.update(iid, fix={"title": f"delete Pod/api-{n} (cluster action, no PR)"}, pr_number=None)
         mem.record(iid)
     assert [les["times"] for _, les in mem.recall("demo", "api", {"OOMKilled"})] == [3]
+
+
+def test_real_notes_group_but_different_problems_do_not():
+    def times(*incidents):
+        store = Store(":memory:")
+        mem = Memory(store)
+        for title, state, note, files in incidents:
+            iid = finished(store, state="INVESTIGATING", files=files)
+            store.update(iid, fix={"title": title, "new_files": {f: "x" for f in files}}, pr_number=iid)
+            if note.startswith("still"):
+                store.transition(iid, "ROLLED_BACK", note)
+            store.transition(iid, state, note)
+            mem.record(iid)
+        return sorted(les["times"] for _, les in mem.recall("demo", "api", {"OOMKilled"}))
+
+    f = ("apps/api/deployment.yaml",)
+    assert times(*[("t", "ESCALATED", f"no decision on PR #{n} within 30 min", f) for n in (7, 12, 31)]) == [3]
+    assert times(*[("t", "ESCALATED", f"still failing: pod api-{n}x was OOMKilled {n}s ago", f) for n in (4, 43)]) == [2]
+    assert times(("raise to 512Mi", "RESOLVED", "ok", f), ("raise to 640Mi", "RESOLVED", "ok", f)) == [1, 1]
+    assert times(("delete Job/migrate-db", "RESOLVED", "ok", ()), ("delete Job/nightly", "RESOLVED", "ok", ())) == [1, 1]
+    assert times(*[(f"delete Job/nightly-{n}", "RESOLVED", "ok", ()) for n in (29001440, 29002880)]) == [2]
+    assert times(("revert config", "RESOLVED", "ok", f), ("revert config", "RESOLVED", "ok", ("apps/api/config.env",))) == [1, 1]
+
+
+def test_network_policies_alone_do_not_make_incidents_similar():
+    store = Store(":memory:")
+    mem = Memory(store)
+    net = ("apps/network/kustomization.yaml", "apps/network/deny.yaml")
+    mem.record(finished(store, "redis", symptoms=("ProbeFailed",), files=net))
+    assert mem.recall("demo", "frontend", {"ImagePullBackOff"}, set(net)) == []
 
 
 def test_odd_model_output_is_stored_and_cannot_break_the_evidence():

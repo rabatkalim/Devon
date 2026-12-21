@@ -115,7 +115,7 @@ A typical incident is **one call of about 4–5K tokens**; the scoreboard API re
 
 ## Memory: learning from past incidents
 
-- **Lessons.** Every resolved or escalated incident becomes a lesson: the cause, what fixed it, and what was refused (a human's rejection and reason, a failed check, a fix that didn't help). Before each investigation the model gets up to three similar ones, scored by workload, symptoms and files. The scoreboard and the approval card show which ("Remembered #5").
+- **Lessons.** Every resolved or escalated incident becomes a lesson, unless Devon itself failed (for example, the model was down): the cause, what fixed it, and what was refused (a human's rejection and reason, a failed check, a fix that didn't help). Before each investigation the model gets up to three similar ones, scored by workload, symptoms and files. The scoreboard and the approval card show which ("Remembered #5").
 - **Team rules.** Rejecting a fix with a reason makes that reason a standing rule. Approvers can also add one with `/remember <rule>` and drop one with `/forget <n>` in Telegram; `/rules` lists them.
 - **A hint, not a permission.** No check reads the memory: a fix that worked before goes through the same gate, levels and approvals.
 - **The blind second opinion doesn't get it**, because past lessons are Devon's own earlier answers.
