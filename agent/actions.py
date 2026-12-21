@@ -13,6 +13,7 @@ from pathlib import Path
 from kubernetes import client, config
 from kubernetes.client.exceptions import ApiException
 
+from agent.complexity import Assessment
 from agent.detect import workload_of_pod
 from agent.kube import NAME_RE
 
@@ -154,6 +155,23 @@ def check(actions: list, namespace: str, watched: list[str], pods: list[dict], j
     # A pod named by delete_pod may also be evicted; delete it once.
     unique = {(s["kind"], s["name"]): s for s in reversed(steps)}
     return [s for s in steps if unique[(s["kind"], s["name"])] is s], []
+
+
+def action_scope(proposed: list, steps: list[dict], pods: list[dict], workload: str) -> Assessment:
+    """Classify a validated plan using the same snapshot as check()."""
+    if len(proposed) != 1 or len(steps) != 1 or proposed[0].get("type") != "delete_pod":
+        return Assessment("complex", "Job deletion, namespace cleanup and multi-step plans require review.")
+    target = next((p for p in pods if p["metadata"]["name"] == steps[0]["name"]), None)
+    if not target or not steps[0].get("uid") or _workload(target) != f"Deployment/{workload}":
+        return Assessment("complex", "No UID-bound pod of this Deployment was identified.")
+    if any("persistentVolumeClaim" in v for v in (target.get("spec") or {}).get("volumes") or []):
+        return Assessment("complex", "The pod mounts persistent storage.")
+    status = target.get("status") or {}
+    unready = any(c.get("type") == "Ready" and c.get("status") == "False" for c in status.get("conditions") or [])
+    peers = [p for p in pods if p is not target and _workload(p) == _workload(target)]
+    if status.get("phase") != "Running" or not unready or not peers or not all(_ready(p) for p in peers):
+        return Assessment("moderate", "Expected one unready running pod with healthy siblings.")
+    return Assessment("simple", "One unready Deployment pod has a UID and healthy siblings.")
 
 
 class Actor:

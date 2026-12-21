@@ -15,6 +15,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from agent.complexity import confidence
 from agent.detect import alert_signals
 from agent.kube import token_hours_left
 from agent.store import TERMINAL
@@ -74,7 +75,8 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
 
     def summary(inc: dict) -> dict:
         tr = store.transitions(inc["id"])
-        d = inc.get("diagnosis") or {}
+        d, fix = inc.get("diagnosis") or {}, inc.get("fix") or {}
+        assessment = fix.get("assessment") or {}
         return {
             "id": inc["id"], "workload": inc["workload"], "namespace": inc["namespace"], "state": inc["state"],
             "severity": inc["severity"], "title": inc["title"], "created": inc["created"], "resolved": inc["resolved"],
@@ -86,7 +88,10 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
             "transitions": [{"to": t["to_state"], "ts": t["ts"], "note": t["note"]} for t in tr],
             # Enough of the diagnosis that the board can show the "why" without opening the incident.
             "suspect_commit": d.get("suspect_commit"), "suspect_change": d.get("suspect_change"),
-            "confidence": d.get("confidence"), "fix_class": d.get("fix_class"),
+            "confidence": confidence(d.get("confidence")), "fix_class": d.get("fix_class"),
+            "fix_confidence": confidence(fix.get("confidence")),
+            "complexity": assessment.get("level"), "complexity_reason": assessment.get("reason"),
+            "trust_min_confidence": getattr(settings, "trust_min_confidence", 0.85),
             "escalate_reason": d.get("escalate_reason"), "evidence": (d.get("evidence") or [])[:3],
             "fix_risk": (inc.get("fix") or {}).get("risk"), "actions": inc.get("actions"),
             "last_step": next(({"kind": s["kind"], "name": s["name"], "ts": s["ts"]}

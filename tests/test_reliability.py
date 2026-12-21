@@ -215,3 +215,13 @@ def test_token_expiry_is_read_from_the_kubeconfig(tmp_path):
     kc.write_text(f"users: [{{name: u, user: {{tokenFile: {tok}}}}}]\n")
     assert token_hours_left(kc) < 0
     assert token_hours_left(tmp_path / "missing") is None
+
+
+async def test_missing_confidence_escalates_with_the_root_cause(make):  # noqa: F811
+    from tests.test_manager import DIAG
+    m, store, host, notifier = make(llm=FakeLLM(diag={**DIAG, "confidence": None}))
+    await m.on_signal(sig())
+    await wait_state(store, 1, {"ESCALATED"})
+    note = store.transitions(1)[-1]["note"]
+    assert "limit too low" in note and "no valid diagnosis confidence" in note
+    assert notifier.approvals == [] and host.merged == []

@@ -234,7 +234,8 @@ def gate_with(*checks) -> dict:
 ])
 def test_trust_needs_a_proved_fix_when_simulation_is_on(check, reason):
     s = Settings(_env_file=None)
-    why = approval_reason(s, "trust", {}, {"confidence": 0.95}, {"risk": "low"}, gate_with(check), 0)
+    fix = {"risk": "low", "confidence": 0.95, "assessment": {"level": "simple"}}
+    why = approval_reason(s, "trust", {}, {"confidence": 0.95}, fix, gate_with(check), 0)
     assert (why is None) if reason is None else (reason in why)
 
 

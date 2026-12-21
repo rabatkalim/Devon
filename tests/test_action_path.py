@@ -202,11 +202,15 @@ async def test_action_after_merge_is_skipped_when_the_rollout_replaced_the_pod(s
     assert any(s["name"] == "skipped after merge" for s in store.steps(1))
 
 
-async def test_trust_mixed_fix_still_opens_a_pr_then_acts_after_merge(setup):
+async def test_trust_mixed_fix_requires_approval_before_either_operation(setup):
     m, store, host, notifier, _ = setup(diag=MIXED, mode="trust", gate=BlastGate())
     await m.on_signal(sig())
     inc = await wait_state(store, 1, STOP)
-    assert inc["state"] == "RESOLVED" and inc["approver"] == AUTO_APPROVER and notifier.approvals == []
+    assert inc["state"] == "AWAITING_APPROVAL" and notifier.approvals == [1]
+    assert inc["fix"]["assessment"]["level"] == "complex"
+    assert not host.merged and not m.actor.ran
+    await m.approve(1, "alice")
+    assert (await wait_state(store, 1, END))["state"] == "RESOLVED"
     assert len(host.bodies) == 1 and "**After merge, Devon will:**" in host.bodies[0]
     assert host.merged == [7] and m.actor.ran == ["api-1"]
 

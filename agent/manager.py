@@ -7,11 +7,13 @@ import asyncio
 import json
 import logging
 import time
+from dataclasses import asdict
 from datetime import datetime, timezone
 
-from agent.actions import Actor, check as check_actions, describe
+from agent.actions import Actor, action_scope, check as check_actions, describe
+from agent.complexity import Assessment, confidence, describe_assessment, describe_scores, manifest_assessment
 from agent.config import Settings
-from agent.evidence import collect as collect_evidence
+from agent.evidence import COMMIT_LOOKBACK_S, collect as collect_evidence
 from agent.gate.validate import Gate
 from agent.githost.github import GitHost
 from agent.gitrepo import GitRepo
@@ -177,7 +179,7 @@ class IncidentManager:
         if mode == self.mode:
             return f"already in {'Trust' if mode == 'trust' else 'NoTrust'} mode"
         self.mode = mode
-        text = ("🟢 Trust mode ON: Devon applies low-risk, high-confidence fixes on its own and reports them."
+        text = ("🟢 Trust mode ON: Devon may apply simple, high-confidence fixes that pass policy."
                 if mode == "trust" else "🔒 NoTrust mode: a human approves every fix.")
         log.info("mode -> %s (by %s)", mode, who)
         await self.notifier.announce(f"{text} (switched by {who})")
@@ -268,7 +270,7 @@ class IncidentManager:
         for attempt in range(1, self.s.max_fix_attempts + 1):
             self.store.update(iid, attempts=attempt)
             # One model call: triage verdict + diagnosis + first fix proposal.
-            diagnosis, old_files = await self._investigate(iid, feedback, usage)
+            diagnosis, old_files, base = await self._investigate(iid, feedback, usage)
             dup = diagnosis.get("duplicate_of")
             if dup and str(dup).isdigit() and int(dup) != iid and self._parent_active(self.store.get(int(dup))):
                 await self._to(iid, "DROPPED", f"downstream symptom of incident #{dup}")
@@ -280,7 +282,10 @@ class IncidentManager:
             proposed = diagnosis.get("actions") if self.s.actions_enabled else None
             proposed = proposed if isinstance(proposed, list) else []
             no_manifest_fix = diagnosis.get("fix_class") in (None, "none")
-            low_confidence = float(diagnosis.get("confidence") or 0) < self.s.min_confidence
+            if diagnosis["confidence"] is None:
+                raise Escalate(f"{diagnosis.get('root_cause') or 'No root cause given.'} Needs a human: the model "
+                               "gave no valid diagnosis confidence.")
+            low_confidence = diagnosis["confidence"] < self.s.min_confidence
             if proposed and no_manifest_fix and not diagnosis.get("escalate_reason") and not low_confidence:
                 # Runtime-state problem: nothing to change in git, so no PR.
                 feedback = await self._action_fix(iid, diagnosis, proposed)
@@ -298,7 +303,7 @@ class IncidentManager:
             # Manifest fix plus actions: the actions are listed in the PR and run after ArgoCD syncs it.
             plan: list[dict] = []
             if proposed:
-                plan, problems = await self._plan_actions(self.store.get(iid), proposed)
+                plan, problems, _ = await self._plan_actions(self.store.get(iid), proposed)
                 if problems:
                     self.store.add_step(iid, "action", "refused", "\n".join(problems))
                     feedback = f"The cluster actions you proposed were refused: {'; '.join(problems)[:1500]}"
@@ -306,13 +311,14 @@ class IncidentManager:
                 self._action_limit(diagnosis)
             self.store.update(iid, actions={"steps": plan, "results": []} if plan else None)
 
-            fix, gate = await self._propose_fix(iid, diagnosis, old_files, usage)
+            fix, gate = await self._propose_fix(iid, diagnosis, old_files, usage, base)
             if fix is None:
                 feedback = self._gate_feedback(gate)
                 continue
 
             branch = f"devon/incident-{iid}-{attempt}"
-            await self.repo.commit_branch(branch, fix["new_files"], f"{fix['title']}\n\nIncident #{iid}: {diagnosis.get('root_cause', '')}")
+            message = f"{fix['title']}\n\nIncident #{iid}: {diagnosis.get('root_cause', '')}"
+            head_sha = await self.repo.commit_branch(branch, fix["new_files"], message, base)
             number, url = await self.githost.open_pr(branch, fix["title"], self._pr_body(iid, diagnosis, fix, gate, plan))
             self.store.update(iid, pr_number=number, pr_url=url)
             inc = self.store.get(iid)
@@ -323,7 +329,7 @@ class IncidentManager:
                 if why is None:
                     # No await before APPLYING is recorded, so parallel incidents can't exceed the hourly limit.
                     self.store.update(iid, approver=AUTO_APPROVER)
-                    await self._apply_and_verify(iid, number, fix, "applied automatically in Trust mode; ", proposed)
+                    await self._apply_and_verify(iid, number, fix, head_sha, "applied automatically in Trust mode; ", proposed)
                     return
             inc = await self._to(iid, "AWAITING_APPROVAL", f"PR #{number} opened", notify=False)
             fut = asyncio.get_running_loop().create_future()
@@ -340,7 +346,7 @@ class IncidentManager:
                 await self._to(iid, "INVESTIGATING", f"rejected by {who}: {reason}")
                 continue
             self.store.update(iid, approver=who)
-            await self._apply_and_verify(iid, number, fix, actions=proposed)
+            await self._apply_and_verify(iid, number, fix, head_sha, actions=proposed)
             return
         raise Escalate(f"no acceptable fix after {self.s.max_fix_attempts} attempts")
 
@@ -367,7 +373,7 @@ class IncidentManager:
             lines.append(f"- [{s['source']}] {s['symptom']}: {s['summary']} | {' / '.join(s['evidence'][:2])}")
         return "\n".join(lines[-limit:])
 
-    async def _investigate(self, iid: int, feedback: str, usage: Usage) -> tuple[dict, dict[str, str]]:
+    async def _investigate(self, iid: int, feedback: str, usage: Usage) -> tuple[dict, dict[str, str], str]:
         """Collect the evidence pack (no LLM), then one model call for triage + diagnosis + fix."""
         inc = await self._to(iid, "INVESTIGATING", "", notify=False)
         await self.notifier.update(inc, "collecting evidence and investigating…")
@@ -375,7 +381,7 @@ class IncidentManager:
         async def on_step(name: str, args: str, result: str) -> None:
             self.store.add_step(iid, "tool", name, f"{args}\n---\n{result[:1500]}")
 
-        await self.repo.sync()
+        base = await self.repo.sync()
         others = [o for o in self.store.open_incidents() if o["id"] != iid]
         pack, old_files = await collect_evidence(inc, self.tools, self.kube, self.repo, self.s.gitops_apps_path,
                                                  self._signal_digest(iid), others, on_step)
@@ -386,25 +392,29 @@ class IncidentManager:
         result = await self.llm.run_tools(prompt, pack, self.tools, self.s.max_tool_calls, usage, on_step)
         triage = {k: result.get(k) for k in ("actionable", "duplicate_of", "severity")}
         diagnosis = {k: v for k, v in result.items() if k != "fix"}
-        diagnosis["proposed_fix"] = result.get("fix") or {}
+        diagnosis["confidence"] = confidence(result.get("confidence"))
+        diagnosis["proposed_fix"] = result["fix"] if isinstance(result.get("fix"), dict) else {}
         self.store.update(iid, triage=triage, severity=result.get("severity") or inc["severity"],
                           diagnosis={k: v for k, v in diagnosis.items() if k != "proposed_fix"})
         self.store.add_step(iid, "diagnosis", "investigate+fix", json.dumps(result)[:4000])
-        return diagnosis, old_files
+        return diagnosis, old_files, base
 
     async def _propose_fix(self, iid: int, diagnosis: dict, old_files: dict[str, str],
-                           usage: Usage) -> tuple[dict | None, dict]:
+                           usage: Usage, base: str) -> tuple[dict | None, dict]:
         """Validate the fix from the combined call; only on a gate failure ask FIXER to correct it."""
         inc = self.store.get(iid)
         feedback, gate_res = "", {}
         for attempt in range(self.s.max_fix_attempts):
             fix = diagnosis.get("proposed_fix") if attempt == 0 else None
-            if not fix or not fix.get("files"):
+            corrected = not fix or not fix.get("files")
+            if corrected:
                 user = (f"Diagnosis:\n{json.dumps({k: v for k, v in diagnosis.items() if k != 'proposed_fix'}, indent=1)}\n\n"
                         "Current files:\n" + "\n".join(f"=== {p} ===\n{c}" for p, c in old_files.items()) +
                         (f"\n\nYour previous proposal failed validation:\n{feedback}\nFix that." if feedback else ""))
                 fix = await self.llm.json(prompts.FIXER, user, smart=True, usage=usage)
             fix = dict(fix)
+            fix.pop("assessment", None)  # never accept the model's complexity label
+            fix["confidence"] = confidence(fix.get("confidence"))
             new_files = {}
             for f in fix.get("files") or []:
                 if not isinstance(f, dict):
@@ -418,10 +428,24 @@ class IncidentManager:
                     new_files[p] = c
             fix["new_files"] = new_files
             fix.setdefault("title", f"{inc['workload']}: fix {diagnosis.get('fix_class')}")
+            signals = self.store.signals(iid)
             context = {"id": iid, "attempt": (inc.get("attempts") or 1) * 10 + attempt, "workload": inc["workload"],
-                       "symptoms": {s["symptom"] for s in self.store.signals(iid)}, "fix_class": diagnosis.get("fix_class")}
+                       "namespace": inc["namespace"], "fix_class": diagnosis.get("fix_class"),
+                       "symptoms": {s["symptom"] for s in signals},
+                       "observed": {s["symptom"] for s in signals if s["source"] in ("watch", "sweep")}}
             gate = await self.gate.run(self.repo.dir, {p: old_files.get(p) for p in new_files}, new_files, incident=context)
             gate_res = gate.to_dict()
+            if gate.passed:
+                retry = corrected or inc["attempts"] != 1
+                mixed = bool(inc.get("actions"))
+                restored = False
+                if gate.scope and gate.scope.level == "simple" and len(new_files) == 1 and not (mixed or retry):
+                    path, content = next(iter(new_files.items()))
+                    if path in old_files:
+                        restored = await self.repo.restores_previous(
+                            base, diagnosis.get("suspect_commit"), path, old_files[path], content,
+                            inc["created"], COMMIT_LOOKBACK_S)
+                fix["assessment"] = asdict(manifest_assessment(gate.scope, len(new_files), mixed, retry, restored))
             self.store.update(iid, fix={k: v for k, v in fix.items() if k != "files"}, gate=gate_res)
             self.store.add_step(iid, "gate", "validation", json.dumps(gate.checks))
             if gate.passed:
@@ -467,14 +491,16 @@ class IncidentManager:
             raise Escalate(f"cluster action rate limit reached ({self.s.max_actions_per_hour}/hour). "
                            f"Diagnosis: {diagnosis.get('root_cause')}")
 
-    async def _plan_actions(self, inc: dict, proposed: list) -> tuple[list[dict], list[str]]:
-        """Check the proposal against a fresh snapshot of the namespace. Returns (steps, problems)."""
+    async def _plan_actions(self, inc: dict, proposed: list) -> tuple[list[dict], list[str], Assessment | None]:
+        """Validate and assess actions against one fresh snapshot of the namespace."""
         ns = inc["namespace"]
         try:
             pods, jobs = await asyncio.gather(asyncio.to_thread(self.kube.pods, ns), asyncio.to_thread(self.kube.jobs, ns))
         except Exception as e:
-            return [], [f"could not read the current state of {ns}: {type(e).__name__}"]
-        return check_actions(proposed, ns, self.s.watch_namespaces, pods, jobs, inc["workload"])
+            return [], [f"could not read the current state of {ns}: {type(e).__name__}"], None
+        steps, problems = check_actions(proposed, ns, self.s.watch_namespaces, pods, jobs, inc["workload"])
+        scope = None if problems else action_scope(proposed, steps, pods, inc["workload"])
+        return steps, problems, scope
 
     async def _execute_actions(self, iid: int, steps: list[dict]) -> None:
         """Run checked steps one by one. Each is a step on the incident; a refused delete escalates."""
@@ -496,15 +522,18 @@ class IncidentManager:
         """Fix by cluster actions alone. Returns feedback for another investigation, or None when the
         incident is finished (resolved; anything else raises Escalate)."""
         inc = self.store.get(iid)
-        steps, problems = await self._plan_actions(inc, proposed)
+        steps, problems, scope = await self._plan_actions(inc, proposed)
         if problems:
             self.store.add_step(iid, "action", "refused", "\n".join(problems))
             return f"The cluster actions you proposed were refused: {'; '.join(problems)[:1500]}"
         self._get_actor()  # fail before asking anyone, not after they approve
         what = "; ".join(describe(s) for s in steps[:5]) + (f" and {len(steps) - 5} more" if len(steps) > 5 else "")
         # Shaped like a manifest fix so the approval card and the scoreboard can show it.
-        # risk is low by construction: actions.py only passes deletions a controller undoes or pure cleanup.
-        fix = {"title": f"{what} (cluster action, no PR)", "risk": "low",
+        proposal = diagnosis["proposed_fix"]
+        if scope.level == "simple" and (inc["attempts"] != 1 or diagnosis.get("suspect_commit") or proposal.get("files")):
+            scope = Assessment("moderate", "A retry or a possible Git change needs review.")
+        fix = {"title": f"{what} (cluster action, no PR)", "risk": proposal.get("risk") or "unknown",
+               "confidence": confidence(proposal.get("confidence")), "assessment": asdict(scope),
                "summary": " ".join(dict.fromkeys(s["reason"] for s in steps if s.get("reason")))}
         self.store.update(iid, fix=fix, gate=None, actions={"steps": steps, "results": []})
         await self._to(iid, "FIX_PROPOSED", fix["title"], notify=False)
@@ -531,7 +560,7 @@ class IncidentManager:
                 return f"A human rejected the cluster action ({what}). Their reason: {reason}"
             # The cluster may have changed while we waited: check again, and run only what was approved.
             approved = {(s["kind"], s["uid"]) for s in steps}
-            fresh, problems = await self._plan_actions(inc, proposed)
+            fresh, problems, _ = await self._plan_actions(inc, proposed)
             steps = [s for s in fresh if (s["kind"], s["uid"]) in approved]
             if problems or not steps:
                 why = "; ".join(problems) or "the approved objects are gone"
@@ -556,7 +585,7 @@ class IncidentManager:
         whatever no longer passes the check is skipped (and recorded), and the fix is verified anyway."""
         inc = self.store.get(iid)
         approved = {(s["kind"], s["uid"]) for s in (inc.get("actions") or {}).get("steps") or []}
-        fresh, problems = await self._plan_actions(inc, proposed)
+        fresh, problems, _ = await self._plan_actions(inc, proposed)
         steps = [s for s in fresh if (s["kind"], s["uid"]) in approved]
         if not steps:
             self.store.add_step(iid, "action", "skipped after merge", "; ".join(problems) or "the listed objects are gone")
@@ -583,9 +612,10 @@ class IncidentManager:
                 f"**Suspect change:** `{d.get('suspect_commit') or 'n/a'}` {d.get('suspect_change') or ''}\n\n"
                 f"**Evidence:**\n{ev}\n\n**Fix:** {fix.get('summary', '')} (risk: {fix.get('risk', '?')})\n\n"
                 f"**Validation gate:**\n{checks}\n\n**Blast radius:**\n{blast}\n\n{after}"
-                f"Confidence: {d.get('confidence')}{link}\n\n---\nOpened by {self.s.name}. {how}")
+                f"**Complexity** · {describe_assessment(fix)}\n\n"
+                f"**Model confidence** · {describe_scores(d, fix)}{link}\n\n---\nOpened by {self.s.name}. {how}")
 
-    async def _apply_and_verify(self, iid: int, number: int, fix: dict, note: str = "",
+    async def _apply_and_verify(self, iid: int, number: int, fix: dict, head_sha: str, note: str = "",
                                 actions: list | None = None) -> None:
         inc = await self._to(iid, "APPLYING", f"{note}merging PR #{number}")
         if inc["approver"] == AUTO_APPROVER:
@@ -593,7 +623,7 @@ class IncidentManager:
                 await self.githost.comment(number, "Applied automatically by Devon in Trust mode, without human approval.")
             except Exception as e:
                 log.warning("#%d: could not comment on PR #%d: %s", iid, number, e)
-        sha = await self.githost.merge_pr(number, f"{fix['title']} (#{number})")
+        sha = await self.githost.merge_pr(number, f"{fix['title']} (#{number})", head_sha)
         self.store.update(iid, merge_sha=sha)
         ok, detail = await self.verifier.wait_synced(sha, self.s.sync_timeout_s)
         if not ok:
@@ -645,6 +675,8 @@ class IncidentManager:
                 f"Evidence:\n{evidence}\n\n"
                 f"## Fix\n{fix.get('title', 'n/a')} ({inc.get('pr_url') or 'no PR'}), {approval}{merged}. "
                 f"{fix.get('summary', '')}\n\n{actions}"
+                f"**Complexity** · {describe_assessment(fix)}\n\n"
+                f"**Model confidence** · {describe_scores(d, fix)}\n\n"
                 f"## Detection\nDetectors: {detectors}. First signals: {first}\n\n"
                 f"## Prevention\n{self._prevention(inc, d)}")
 

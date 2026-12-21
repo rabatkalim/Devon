@@ -9,6 +9,8 @@ import html
 import logging
 from typing import Protocol
 
+from agent.complexity import describe_assessment, describe_scores
+
 log = logging.getLogger("devon.notify")
 
 STATE_ICONS = {
@@ -62,8 +64,9 @@ def approval_card(inc: dict, web_url: str = "", name: str = "") -> str:
         lines.append(f"<b>Sandbox:</b> {e(sim.get('detail') or '')}")
     if gate.get("blast_radius"):
         lines.append(f"<b>Blast radius:</b> {e('; '.join(gate['blast_radius']))}")
-    lines.append(f"<b>Confidence:</b> {d.get('confidence', '?')}")
-    if inc.get("trust_reason"):
+    lines.append(f"<b>Complexity</b> · {e(describe_assessment(fix))}")
+    lines.append(f"<b>Model confidence</b> · {e(describe_scores(d, fix))}")
+    if inc.get("trust_reason") and inc["trust_reason"] != (fix.get("assessment") or {}).get("reason"):
         lines.append(f"<b>Not applied automatically:</b> {e(inc['trust_reason'])}")
     if web_url:
         lines.append(f"<b>Details:</b> {e(web_url)}")
