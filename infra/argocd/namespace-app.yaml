@@ -1,19 +1,19 @@
-# Second namespace for "one Devon per namespace": syncs shop/ from the gitops repo into namespace shop.
-# Applied by `./run.sh --in-cluster` once shop/ exists in the repo (`make shop` adds it).
+# One per extra namespace in DEVON_NAMESPACES (demo has infra/argocd/app.yaml): syncs folder GITOPS_PATH of
+# the gitops repo into namespace NAMESPACE. Filled in and applied by `./run.sh --in-cluster`.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
-  name: shop
+  name: NAMESPACE
   namespace: argocd
 spec:
   project: default
   source:
     repoURL: GITOPS_REPO_URL
     targetRevision: main
-    path: shop
+    path: GITOPS_PATH
   destination:
     server: https://kubernetes.default.svc
-    namespace: shop
+    namespace: NAMESPACE
   syncPolicy:
     automated: { prune: true, selfHeal: true }
     syncOptions: [CreateNamespace=true]

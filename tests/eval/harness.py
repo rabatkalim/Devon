@@ -59,6 +59,11 @@ class Run:
 
 # --- scoring (pure) --------------------------------------------------------------------
 
+def is_runtime(fault: chaos.Fault) -> bool:
+    """Injected into a live pod, not committed (no suspect commit exists)."""
+    return bool(getattr(fault, "runtime", False))
+
+
 def pick_incident(incidents: list[dict], workload: str, namespace: str, after_id: int) -> dict | None:
     """The run's incident: the first new one for the faulted workload. Downstream symptoms on other
     workloads (frontend 502s when the api is down) are not the run's incident."""
@@ -75,9 +80,16 @@ def score(fault_name: str, run: int, fault: chaos.Fault, inc: dict | None, injec
                    None, None, 0, 0, None, "the agent never opened an incident for the workload")
     got = inc.get("fix_class")
     state = state_override or inc["state"]
-    class_ok = got == expected
     suspect = (inc.get("suspect_commit") or "").strip().lower()
-    commit_ok = bool(suspect) and len(suspect) >= 7 and injected_sha.lower().startswith(suspect[:12])
+    if is_runtime(fault):
+        # A runtime fault (e.g. wedge) changes no file: the right diagnosis blames no commit, reports
+        # fix_class "none" (that is how the model marks an action-only fix) and proposes a cluster action.
+        steps = (inc.get("actions") or {}).get("steps") or []
+        class_ok = got in (None, "none") and bool(steps)
+        commit_ok = suspect in ("", "null", "none", "n/a")
+    else:
+        class_ok = got == expected
+        commit_ok = bool(suspect) and len(suspect) >= 7 and injected_sha.lower().startswith(suspect[:12])
     if expected == "none":
         outcome_ok = state == "ESCALATED"
     else:
@@ -123,7 +135,8 @@ def markdown(rows: list[dict], approve: bool) -> str:
         lines.append(f"| **All** | {n} | **{pct(w('diagnosis'))}** | {pct(w('fix_class'))} | **{pct(w('outcome'))}** | "
                      f"– | {sec(statistics.mean(fixes)) if fixes else '–'} | {w('tokens'):.0f} |")
     lines += ["", "Correct diagnosis = right fix class and the injected commit named as the cause. Correct outcome = "
-              "resolved, or escalated to a human for faults that need one. Times are from the injecting commit."
+              "resolved, or escalated to a human for faults that need one. For runtime faults (wedge) a correct "
+              "diagnosis names no commit and proposes a cluster action. Times are from the injection."
               + ("" if approve else " Run without --approve: fixes stop at the proposal, so there is no time to fix.")]
     return "\n".join(lines)
 
@@ -168,7 +181,7 @@ def run_one(agent: Agent, name: str, n: int, approve: bool, timeout: float, sett
     after = max([i["id"] for i in agent.incidents()] or [0])
     injected_at = time.time()
     asyncio.run(chaos.apply([name], force=False))
-    sha = injected_head()
+    sha = "" if is_runtime(fault) else injected_head()
     namespace = fault.app  # each ArgoCD app syncs the namespace of the same name (demo, shop)
 
     def current():
