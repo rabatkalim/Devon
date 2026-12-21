@@ -15,7 +15,7 @@ KC_ARCH := $(subst aarch64,arm64,$(subst x86_64,amd64,$(shell uname -m)))
 help: ## Show targets
 	@grep -hE '^[a-z-]+:.*##' Makefile | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
 
-.PHONY: deps tools seed up down kubeconfigs agent agent-offline fake-llm test scenarios chaos-list reset barrage shop in-cluster image eval
+.PHONY: deps tools seed up down kubeconfigs agent agent-offline fake-llm test scenarios chaos-list reset barrage shop in-cluster image eval demo-video
 
 deps: ## Install Python dependencies (uv)
 	uv sync --python 3.12
@@ -73,3 +73,6 @@ in-cluster: ## Run Devon inside the cluster, one release per namespace (demo, sh
 RUNS ?= 1
 eval: ## Measure Devon: every fault RUNS times through the real loop (pushes to GITOPS_REPO; needs a running agent)
 	uv run python -m tests.eval.harness --runs $(RUNS) --approve
+
+demo-video: ## Record the narrated end-to-end demo video (Windows + WSL; see DEMO.md). Start `make agent` first
+	demo/record.sh
