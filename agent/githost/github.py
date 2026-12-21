@@ -10,7 +10,7 @@ import httpx
 
 class GitHost(Protocol):
     async def open_pr(self, branch: str, title: str, body: str) -> tuple[int, str]: ...
-    async def merge_pr(self, number: int, title: str) -> str: ...
+    async def merge_pr(self, number: int, title: str, head_sha: str) -> str: ...
     async def close_pr(self, number: int, comment: str = "") -> None: ...
     async def comment(self, number: int, body: str) -> None: ...
 
@@ -32,8 +32,9 @@ class GitHubHost:
         pr = await self._req("POST", "/pulls", json={"title": title, "head": branch, "base": self.base, "body": body})
         return pr["number"], pr["html_url"]
 
-    async def merge_pr(self, number: int, title: str) -> str:
-        res = await self._req("PUT", f"/pulls/{number}/merge", json={"merge_method": "squash", "commit_title": title})
+    async def merge_pr(self, number: int, title: str, head_sha: str) -> str:
+        res = await self._req("PUT", f"/pulls/{number}/merge",
+                              json={"merge_method": "squash", "commit_title": title, "sha": head_sha})
         return res["sha"]
 
     async def comment(self, number: int, body: str) -> None:
