@@ -44,6 +44,11 @@ Decide, in order:
 Fix rules:
 {_FIX_RULES}
 
+Use two independent numbers between 0 and 1. Top-level confidence estimates how certain you are about
+the root cause. fix.confidence estimates how certain you are that the exact proposed plan will resolve
+the observed problem without introducing another one. Account for missing or conflicting evidence.
+For a runtime-only plan, also give fix.confidence in the fix object, with files empty.
+
 Reply with only this JSON object:
 {{"actionable": true, "duplicate_of": null, "severity": "warning|critical",
  "root_cause": "plain-language explanation, 1-3 sentences",
@@ -52,7 +57,7 @@ Reply with only this JSON object:
  "confidence": 0.0,
  "fix_class": "resources|image|config|probe|selector|replicas|networkpolicy|pvc_size|none",
  "escalate_reason": null,
- "fix": {{"title": "short PR title, imperative, e.g. 'api: restore memory limit to 512Mi'",
+ "fix": {{"confidence": 0.0, "title": "short PR title, imperative, e.g. 'api: restore memory limit to 512Mi'",
          "summary": "1-2 sentences for the PR description", "risk": "low|medium|high",
          "files": [{{"path": "apps/...", "content": "full new file content"}}]}}{', "actions": []' if actions else ""}}}"""
 
@@ -68,8 +73,9 @@ Rules:
 {_FIX_RULES}
 - If no safe fix is possible within the given files, return an empty files list and explain in notes.
 
+Estimate confidence from 0 to 1 for this corrected plan resolving the problem without introducing another.
 Reply with only this JSON object:
-{{"title": "short PR title, imperative", "summary": "1-2 sentences for the PR description",
+{{"confidence": 0.0, "title": "short PR title, imperative", "summary": "1-2 sentences for the PR description",
  "risk": "low|medium|high", "files": [{{"path": "apps/...", "content": "full new file content"}}], "notes": ""}}"""
 
 EXPLAIN = """You are explaining an incident to an on-call engineer in a chat. Be concise and concrete: what broke, why,
