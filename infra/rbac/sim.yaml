@@ -5,9 +5,43 @@
 # devon-sim-* namespace, and it may only create namespaces with that prefix and the label devon.dev/sim=true.
 # The policy is built into Kubernetes (1.30+), so no Kyverno install is needed. The agent checks the policy
 # is in force before each simulation (a dry-run write to `default` must be denied) and refuses otherwise.
+# Order matters: the guard policy comes before the role binding, so if applying stops part way
+# devon-sim never holds write access without the guard.
 apiVersion: v1
 kind: ServiceAccount
 metadata: { name: devon-sim, namespace: devon-system }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: { name: devon-sim-sandbox-only }
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: ["*/*"]   # all resources and their subresources ("*" next to "*/*" is rejected)
+  matchConditions:
+    - name: is-devon-sim
+      expression: request.userInfo.username == "system:serviceaccount:devon-system:devon-sim"
+  validations:
+    - expression: >-
+        request.resource.resource == "namespaces"
+          ? ((request.operation == "DELETE" ? request.name : object.metadata.name).startsWith("devon-sim-")
+             && (request.operation == "DELETE"
+                 || (has(object.metadata.labels) && "devon.dev/sim" in object.metadata.labels
+                     && object.metadata.labels["devon.dev/sim"] == "true")))
+          : (request.namespace != "" && request.namespace.startsWith("devon-sim-"))
+      message: devon-sim may only write inside devon-sim-* namespaces labelled devon.dev/sim=true
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: { name: devon-sim-sandbox-only }
+spec:
+  policyName: devon-sim-sandbox-only
+  validationActions: [Deny]
+
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -15,7 +49,7 @@ metadata: { name: devon-sim }
 rules:
   - apiGroups: [""]
     resources: [namespaces]
-    verbs: [get, list, create, delete]
+    verbs: [get, list, create, patch, delete]   # patch: server-side apply
   - apiGroups: [""]
     resources: [configmaps, services, persistentvolumeclaims, serviceaccounts, resourcequotas]
     verbs: [get, list, watch, create, update, patch, delete]
@@ -49,34 +83,3 @@ kind: ClusterRoleBinding
 metadata: { name: devon-sim }
 roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: devon-sim }
 subjects: [{ kind: ServiceAccount, name: devon-sim, namespace: devon-system }]
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata: { name: devon-sim-sandbox-only }
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    resourceRules:
-      - apiGroups: ["*"]
-        apiVersions: ["*"]
-        operations: [CREATE, UPDATE, DELETE]
-        resources: ["*", "*/*"]
-  matchConditions:
-    - name: is-devon-sim
-      expression: request.userInfo.username == "system:serviceaccount:devon-system:devon-sim"
-  validations:
-    - expression: >-
-        request.resource.resource == "namespaces"
-          ? ((request.operation == "DELETE" ? request.name : object.metadata.name).startsWith("devon-sim-")
-             && (request.operation == "DELETE"
-                 || (has(object.metadata.labels) && "devon.dev/sim" in object.metadata.labels
-                     && object.metadata.labels["devon.dev/sim"] == "true")))
-          : (request.namespace != "" && request.namespace.startsWith("devon-sim-"))
-      message: devon-sim may only write inside devon-sim-* namespaces labelled devon.dev/sim=true
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata: { name: devon-sim-sandbox-only }
-spec:
-  policyName: devon-sim-sandbox-only
-  validationActions: [Deny]
