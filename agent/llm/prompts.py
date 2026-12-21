@@ -10,7 +10,7 @@ FIX_CLASSES = ["resources", "image", "config", "probe", "selector", "replicas", 
 _FIX_RULES = """- Change only what the diagnosis requires. Keep every other line of each file identical (same formatting, comments, order).
 - Prefer restoring the value from before the suspect commit when that commit caused the problem.
 - Only edit the manifest files you were given. Return the COMPLETE new content of each file you change. Do not return unchanged files.
-- Never use the :latest image tag. Never add privileged settings. Memory limits must stay >= requests.
+- Never use the :latest image tag. For an image, change only the tag, never the registry or repository. Never add privileged settings. Memory limits must stay >= requests.
 - For PVC size, at most double the current size."""
 
 _ACTION_RULES = """

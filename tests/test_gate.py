@@ -1,4 +1,6 @@
-from agent.gate.allowlist import check_fix, diff_paths, parse_quantity
+import pytest
+
+from agent.gate.allowlist import check_fix, diff_paths, image_repository, parse_quantity
 from agent.gate.validate import blast_radius, builtin_policy
 
 DEPLOY = """apiVersion: apps/v1
@@ -83,6 +85,22 @@ def test_removing_a_probe_is_blocked():
     assert "livenessProbe" not in no_probe
     problems = check_fix({"apps/api/deployment.yaml": DEPLOY}, {"apps/api/deployment.yaml": no_probe})
     assert any("removes the livenessProbe" in p for p in problems)
+
+
+@pytest.mark.parametrize("image", ["evil.example/devon-demo:1.0.1", "devon-demo-x:1.0.1", "team/devon-demo:1.0.0",
+                                   "evil.example:5000/devon-demo:1.0.0", ""])
+def test_a_fix_may_not_change_where_an_image_comes_from(image):
+    new = DEPLOY.replace("devon-demo:1.0.0", image or "''")
+    problems = check_fix({"apps/api/deployment.yaml": DEPLOY}, {"apps/api/deployment.yaml": new})
+    assert any("only the tag may change" in p for p in problems)
+
+
+def test_image_repository():
+    assert image_repository("devon-demo:1.0.0") == "devon-demo"
+    assert image_repository("reg:5000/team/app") == "reg:5000/team/app"
+    assert image_repository("reg:5000/team/app:1.2@sha256:ab") == "reg:5000/team/app"
+    old = DEPLOY.replace("devon-demo:1.0.0", "reg:5000/a/b:1.0")
+    assert check_fix({"apps/api/deployment.yaml": old}, {"apps/api/deployment.yaml": old.replace("b:1.0", "b:1.1")}) == []
 
 
 # --- paths and kustomizations the model may not use (failure-point audit, 2026-12-21) ----------
