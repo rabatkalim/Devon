@@ -17,6 +17,11 @@ log = logging.getLogger("devon.server")
 SCOREBOARD = Path(__file__).resolve().parent.parent / "scoreboard" / "index.html"
 
 
+class ModeChange(BaseModel):
+    mode: str
+    who: str = "web"
+
+
 class Decision(BaseModel):
     who: str = "web"
     reason: str = ""
@@ -114,6 +119,17 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
     @app.post("/api/incidents/{iid}/explain")
     async def explain(iid: int):
         return {"message": await manager.explain(iid)}
+
+    @app.get("/api/mode")
+    async def get_mode():
+        return {"mode": manager.mode}
+
+    @app.post("/api/mode")
+    async def set_mode(m: ModeChange):
+        if m.mode not in ("trust", "notrust"):
+            raise HTTPException(400, "mode must be trust or notrust")
+        message = await manager.set_mode(m.mode, m.who or "web")
+        return {"mode": manager.mode, "message": message}
 
     @app.get("/api/health")
     async def healthz():

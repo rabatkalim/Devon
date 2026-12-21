@@ -55,7 +55,8 @@ code, .mono { font-family: var(--mono); font-size: .86em; letter-spacing: 0; }
 .status.live { color: var(--live); } .status.live i { background: var(--live); box-shadow: 0 0 0 3px var(--live-soft); animation: pulse 1.4s ease-in-out infinite; }
 .status.down { color: var(--bad); } .status.down i { background: var(--bad); box-shadow: 0 0 0 3px var(--bad-soft); }
 .bar-sp { flex: 1; }
-.mode { font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--sunk); color: var(--ink-2); white-space: nowrap; }
+.mode { font: 600 12px/1 var(--font); letter-spacing: -0.005em; padding: 7px 11px; border: 0; border-radius: 999px; background: var(--sunk); color: var(--ink-2); white-space: nowrap; cursor: pointer; }
+.mode::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin-right: 6px; vertical-align: 1px; opacity: .8; }
 .mode.trust { background: var(--ok-soft); color: var(--ok); }
 .nbtn { font: 500 13px/1 var(--font); letter-spacing: -0.01em; border: 0; border-radius: 999px; padding: 8px 14px; cursor: pointer;
   background: var(--sunk); color: var(--ink); white-space: nowrap; }
@@ -190,7 +191,7 @@ pre .c { display: block; }
       Devon</a>
     <span class="status" id="status" role="status"><i></i><span>Connecting…</span></span>
     <span class="bar-sp"></span>
-    <span class="mode" id="mode" hidden></span>
+    <button class="mode" id="mode" hidden></button>
     <button class="nbtn link" id="restore" hidden>Restore cleared</button>
     <button class="nbtn" id="clear" disabled title="Hide resolved and escalated incidents. Nothing is deleted.">Clear<span class="wide"> finished</span></button>
   </div>
@@ -416,7 +417,8 @@ function renderHealth(ok) {
     const trustOn = health.mode === "trust";
     const m = $("#mode");
     m.hidden = false; m.textContent = trustOn ? "Trust" : "NoTrust"; m.className = `mode ${trustOn ? "trust" : ""}`;
-    m.title = trustOn ? "Trust mode: Devon applies low-risk, high-confidence fixes on its own" : "NoTrust mode: a person approves every fix";
+    m.title = trustOn ? "Trust mode: Devon applies low-risk, high-confidence fixes on its own. Click to switch it off."
+      : "NoTrust mode: a person approves every fix. Click to switch to Trust.";
   }
   const box = $("#alert");
   let msg = "";
@@ -442,6 +444,12 @@ async function refresh() {
 }
 
 $("#clear").addEventListener("click", async () => { $("#clear").disabled = true; await post("/api/incidents/clear"); prev = {}; refresh(); });
+$("#mode").addEventListener("click", async () => {
+  const toTrust = health?.mode !== "trust";
+  if (toTrust && !confirm("Switch to Trust mode? Devon will apply low-risk, high-confidence fixes without asking.")) return;
+  try { await fetch("/api/mode", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({mode: toTrust ? "trust" : "notrust", who: "web"})}); } catch {}
+  refresh();
+});
 $("#restore").addEventListener("click", async () => { await post("/api/incidents/restore"); prev = {}; refresh(); });
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-act]"); if (b) { act(Number(b.dataset.id), b.dataset.act); return; }

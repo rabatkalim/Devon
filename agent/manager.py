@@ -124,6 +124,22 @@ class IncidentManager:
             # workload, and a restart must not hide problems that are still happening.
             self.store.transition(inc["id"], "DROPPED", "agent restarted; re-detected if still failing")
 
+    # ------------------------------------------------------------- mode (kill switch)
+    async def set_mode(self, mode: str, who: str) -> str:
+        """Switch Trust mode at runtime. New incidents take the new mode; an open Trust incident falls
+        back to a human the moment Trust is switched off (agent/trust.py checks the live mode)."""
+        mode = (mode or "").strip().lower()
+        if mode not in ("trust", "notrust"):
+            return f"unknown mode {mode!r}: use trust or notrust"
+        if mode == self.mode:
+            return f"already in {'Trust' if mode == 'trust' else 'NoTrust'} mode"
+        self.mode = mode
+        text = ("🟢 Trust mode ON: Devon applies low-risk, high-confidence fixes on its own and reports them."
+                if mode == "trust" else "🔒 NoTrust mode: a human approves every fix.")
+        log.info("mode -> %s (by %s)", mode, who)
+        await self.notifier.announce(f"{text} (switched by {who})")
+        return f"{'Trust' if mode == 'trust' else 'NoTrust'} mode on"
+
     # ------------------------------------------------------------- approvals
     async def approve(self, iid: int, who: str) -> str:
         fut = self.decisions.get(iid)
