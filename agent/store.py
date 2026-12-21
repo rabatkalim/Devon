@@ -42,6 +42,24 @@ CREATE INDEX IF NOT EXISTS idx_tr_inc ON transitions(incident_id);
 JSON_COLS = {"triage", "diagnosis", "fix", "gate", "actions", "second_opinion"}
 
 
+class Result:
+    """What a statement returned, read completely while the store's lock is held. Threads share one connection,
+    and reading rows from a cursor while another thread runs a statement gives wrong rows or an error."""
+
+    def __init__(self, cur: sqlite3.Cursor):
+        self._rows = cur.fetchall()
+        self.lastrowid, self.rowcount = cur.lastrowid, cur.rowcount
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self) -> list:
+        return self._rows
+
+    def __iter__(self):
+        return iter(self._rows)
+
+
 class Store:
     def __init__(self, path: Path | str):
         if str(path) != ":memory:":
@@ -61,7 +79,7 @@ class Store:
 
     def _x(self, sql: str, args=()):
         with self._lock:
-            return self._db.execute(sql, args)
+            return Result(self._db.execute(sql, args))
 
     # incidents
     def create(self, key: str, namespace: str, workload: str, severity: str, title: str,
@@ -93,6 +111,10 @@ class Store:
         where = "" if include_cleared else "WHERE cleared IS NULL "
         rows = self._x(f"SELECT * FROM incidents {where}ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
         return [self._row(r) for r in rows]
+
+    def started_since(self, since: float) -> list[dict]:
+        """Every incident that started since `since`, oldest first, including ones cleared from the board."""
+        return [self._row(r) for r in self._x("SELECT * FROM incidents WHERE created>=? ORDER BY created", (since,))]
 
     # Clearing only hides finished incidents from the scoreboard; nothing is deleted.
     def clear_finished(self, iid: int | None = None) -> int:

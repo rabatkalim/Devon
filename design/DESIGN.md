@@ -98,7 +98,7 @@ flowchart LR
 | Notifier | `agent/notify/telegram.py`, `base.py` | Progress updates and the approval card. Approve / Reject / Explain buttons; only listed approvers count | Telegram, or the console when Telegram isn't configured |
 | Verifier | `agent/verify.py` | Waits for ArgoCD to sync the fix, then watches the workload | Kubernetes API, Alertmanager |
 | Postmortem writer | `agent/manager.py` `postmortem_markdown` | Builds the postmortem from the incident record (no model call) and commits it | `devon-gitops` |
-| Scoreboard + API | `scoreboard/index.html`, `agent/server.py` | Live incident list, MTTR, token use, per-incident detail, web approvals | browser |
+| Scoreboard + API | `scoreboard/index.html`, `agent/server.py` | One incident at a time (fix, why, evidence) with web approvals; an overview per period; questions about past incidents. With several Devons, a list to choose one from (`scoreboard/fleet.html`) | browser |
 | Chaos harness | `chaos/cli.py` | Injects faults as ordinary-looking commits; `reset` returns to the baseline | `devon-gitops`, ArgoCD refresh |
 | Demo app | `demo-app/app.py` | One image, two roles (api, frontend), plus redis | runs in the cluster |
 | Platform | `run.sh`, `infra/bootstrap.sh`, `infra/rbac/agent.yaml`, `infra/argocd/app.yaml` | kind, Prometheus stack, ArgoCD and its repo credentials, the agent's two identities | cluster |
@@ -334,6 +334,11 @@ The scoreboard's write endpoints need `API_TOKEN` and the alert webhook needs `W
 | `POST` | `/alerts` | Alertmanager webhook |
 | `GET` | `/` | Scoreboard page |
 | `GET` | `/api/incidents` | Scoreboard: incidents + stats (open, resolved, escalated, MTTR, tokens) |
+| `POST` | `/api/ask` | Ask page: answers a question from the last 30 days of incidents (one fast-model call, no tools). The model picks the chart, code counts the numbers |
+| `GET` | `/` | The list of Devons when `FLEET_PEERS` is set (also at `/fleet`), otherwise this Devon's board |
+| `GET` | `/board`, `/d/<key>/` | This Devon's board; the board of another Devon in `FLEET_PEERS`. `<key>` comes from its URL, e.g. `devon-shop` |
+| `GET`, `POST` | `/d/<key>/api/...` | Passes the board's own calls (a fixed list, `PEER_PATHS`) to that Devon, because its address is inside the cluster. The other Devon checks its own `API_TOKEN` |
+| `GET` | `/api/overview?hours=24` | Overview page: problems that started in the period, by outcome and cause, with median fix and approval times, the period before it, and what needs a person now |
 | `GET` | `/api/incidents/{id}` | Detail: diagnosis, fix, gate, signals, steps |
 | `POST` | `/api/incidents/{id}/approve` · `/reject` · `/explain` | Web approvals |
 | `GET` | `/api/health` | Detector heartbeats, Watchdog, LLM and notifier config |

@@ -11,6 +11,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 
 from agent.actions import Actor, action_scope, check as check_actions, describe
+from agent.ask import ask
 from agent.complexity import Assessment, confidence, describe_assessment, describe_scores, manifest_assessment
 from agent import second_opinion
 from agent.config import Settings
@@ -259,6 +260,10 @@ class IncidentManager:
         except LLMError as e:
             return f"could not generate an explanation: {e}"
 
+    async def ask(self, question: str) -> dict:
+        """Answer a question from the incident history (agent/ask.py). Read-only."""
+        return await ask(self.llm, self.store, question)
+
     # ----------------------------------------------------------- state machine
     async def _to(self, iid: int, state: str, note: str = "", notify: bool = True) -> dict:
         self.store.transition(iid, state, note)
@@ -466,6 +471,8 @@ class IncidentManager:
         diagnosis = {k: v for k, v in result.items() if k != "fix"}
         diagnosis["confidence"] = confidence(result.get("confidence"))
         diagnosis["proposed_fix"] = result["fix"] if isinstance(result.get("fix"), dict) else {}
+        # From git, never from the model: naming the wrong person would be worse than naming nobody.
+        diagnosis["suspect_author"] = await self.repo.commit_author(diagnosis.get("suspect_commit"))
         diagnosis["recalled"] = recalled  # past incidents Devon's memory put in front of the model
         self.store.update(iid, triage=triage, severity=result.get("severity") or inc["severity"],
                           diagnosis={k: v for k, v in diagnosis.items() if k != "proposed_fix"})

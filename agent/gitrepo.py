@@ -93,6 +93,16 @@ class GitRepo:
             raise GitError("invalid commit sha")
         return await self.git("show", "--date=iso-strict", "--format=commit %H%nAuthor: %an%nDate: %ad%n%n    %s%n", sha)
 
+    async def commit_author(self, sha) -> dict | None:
+        """Who made a commit and when, as git recorded it. None if the commit isn't in the repo."""
+        if not (isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{7,40}", sha)):
+            return None
+        try:
+            name, _, ts = (await self.git("show", "-s", "--format=%an%x00%at", f"{sha}^{{commit}}")).strip().partition("\0")
+            return {"name": name[:100], "ts": int(ts)} if name else None
+        except (GitError, ValueError, OSError):
+            return None
+
     async def restores_previous(self, base: str, suspect: str, path: str, before: str, after: str,
                                 detected_at: float, lookback_s: int) -> bool:
         """Verify the proposed edit against immutable Git objects, independently of the model's account."""
