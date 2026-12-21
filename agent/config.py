@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     kube_context: str = "kind-devon"
     kubeconfig_read: Path = ROOT / ".work/devon-agent.kubeconfig"
     kubeconfig_gate: Path = ROOT / ".work/devon-gate.kubeconfig"
+    # Deletes pods and Jobs for cluster actions (agent/actions.py), and nothing else.
+    kubeconfig_actor: Path = ROOT / ".work/devon-actor.kubeconfig"
     # NoDecode: read "a,b" as a comma list instead of requiring JSON.
     watch_namespaces: Annotated[list[str], NoDecode] = ["demo"]
     prometheus_url: str = "http://localhost:9090"
@@ -51,6 +53,11 @@ class Settings(BaseSettings):
     devon_mode: Literal["notrust", "trust"] = "notrust"
     trust_min_confidence: float = Field(0.85, ge=0, le=1)
     trust_max_auto_per_hour: int = Field(3, ge=0)
+
+    # Cluster actions (agent/actions.py): deleting a wedged pod, a failed Job or evicted pods as
+    # devon-actor. Off until the devon-actor identity exists in the cluster.
+    actions_enabled: bool = False
+    max_actions_per_hour: int = Field(5, ge=0)  # incidents fixed by an action; then Devon escalates
 
     # Behaviour.
     agent_host: str = "0.0.0.0"

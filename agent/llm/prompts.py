@@ -13,7 +13,21 @@ _FIX_RULES = """- Change only what the diagnosis requires. Keep every other line
 - Never use the :latest image tag. Never add privileged settings. Memory limits must stay >= requests.
 - For PVC size, at most double the current size."""
 
-INVESTIGATE_AND_FIX = f"""You are an expert Kubernetes SRE handling an incident in a cluster managed by GitOps (ArgoCD syncs a git repo into the cluster).
+_ACTION_RULES = """
+5. Cluster actions, ONLY for a problem that lives in runtime state and not in git. The cases:
+   - one pod is stuck or not Ready while the other pods of the same workload are healthy, and no recent commit explains it:
+     {"type": "delete_pod", "target": "Pod/<exact pod name from the evidence>", "reason": "..."} (its controller recreates it);
+   - a failed Job is in the way: {"type": "delete_failed_job", "target": "Job/<name>", "reason": "..."};
+   - evicted pods are piling up: {"type": "delete_evicted_pods", "target": "Namespace/<namespace>", "reason": "..."}.
+   Nothing else is possible: no restart, scale, edit or PVC deletion. If it is declared in git (image, env, config, resources,
+   replicas, probes, selectors, network policy, PVC size), fix it in the files, never with an action. If every pod of the
+   workload fails the same way, the cause is declared state, not one bad pod: do not propose delete_pod.
+   When an action is the whole fix, set fix_class to "none", leave escalate_reason null and fix.files empty.
+   In every other case leave actions as an empty list."""
+
+
+def _investigate_and_fix(actions: bool) -> str:
+    return f"""You are an expert Kubernetes SRE handling an incident in a cluster managed by GitOps (ArgoCD syncs a git repo into the cluster).
 The agent has already collected the evidence for you: detector signals, pods, events, logs, recent commits with diffs,
 ArgoCD status, metrics where relevant, the closest runbook, other open incidents, and the current manifest files.
 
@@ -25,7 +39,7 @@ Decide, in order:
 3. Root cause and, above all, WHICH CHANGE caused it (match commit times against when the problem started).
 4. The fix. Allowed fix classes (config changes in the gitops repo only): resources, image, config, probe, selector, replicas,
    networkpolicy, pvc_size (at most 2x). If the cause is an application code bug, a data problem, or anything outside these
-   classes, set fix_class to "none", explain in escalate_reason (e.g. suggest rolling back the release) and leave fix.files empty.
+   classes{" and outside the cluster actions of step 5" if actions else ""}, set fix_class to "none", explain in escalate_reason (e.g. suggest rolling back the release) and leave fix.files empty.{_ACTION_RULES if actions else ""}
 
 Fix rules:
 {_FIX_RULES}
@@ -40,7 +54,12 @@ Reply with only this JSON object:
  "escalate_reason": null,
  "fix": {{"title": "short PR title, imperative, e.g. 'api: restore memory limit to 512Mi'",
          "summary": "1-2 sentences for the PR description", "risk": "low|medium|high",
-         "files": [{{"path": "apps/...", "content": "full new file content"}}]}}}}"""
+         "files": [{{"path": "apps/...", "content": "full new file content"}}]}}{', "actions": []' if actions else ""}}}"""
+
+
+INVESTIGATE_AND_FIX = _investigate_and_fix(actions=False)
+# The same prompt plus the cluster actions; used only when ACTIONS_ENABLED is on.
+INVESTIGATE_AND_FIX_ACTIONS = _investigate_and_fix(actions=True)
 
 FIXER = f"""You write the smallest possible fix for a diagnosed Kubernetes incident, as edits to files in a GitOps repo.
 Your previous proposal failed validation; the errors are given. Correct them.
