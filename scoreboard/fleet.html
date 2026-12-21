@@ -3,93 +3,112 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Devon fleet</title>
+<title>All Devons</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;600&family=Atkinson+Hyperlegible+Next:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
+/* Same palette as index.html */
 :root {
-  --bg: #f5f5f7; --surface: #ffffff; --ink: #1d1d1f; --ink-2: #6e6e73; --ink-3: #86868b; --line: rgba(0,0,0,.08);
-  --link: #0066cc; --ok: #248a3d; --ok-soft: rgba(52,199,89,.14); --bad: #d70015; --bad-soft: rgba(255,59,48,.12);
-  --human: #c93400; --live: #0071e3; --live-soft: rgba(0,113,227,.1);
-  --shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 28px rgba(0,0,0,.06);
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --bg: #e9eff1; --stage: #ffffff; --ink: #12262d; --ink-2: #455a62; --ink-3: #5a6e76; --line: #d0dbdf; --future: #b4c3c9;
+  --broken: #c42b1c; --broken-soft: #fdecea; --healthy: #17784a; --healthy-soft: #e3f4ea;
+  --you: #8a5200; --you-line: #e29a1f; --you-soft: #fff4dd; --devon: #2b4acb; --devon-ink: #ffffff; --devon-soft: #e8ecfb;
+  --font: "Atkinson Hyperlegible Next", "Segoe UI", system-ui, sans-serif;
+  --mono: "Atkinson Hyperlegible Mono", ui-monospace, Menlo, Consolas, monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #000; --surface: #1c1c1e; --ink: #f5f5f7; --ink-2: #a1a1a6; --ink-3: #8e8e93; --line: rgba(255,255,255,.1);
-    --link: #2997ff; --ok: #30d158; --ok-soft: rgba(48,209,88,.16); --bad: #ff453a; --bad-soft: rgba(255,69,58,.16);
-    --human: #ff9f0a; --live: #2997ff; --live-soft: rgba(41,151,255,.14); --shadow: 0 0 0 1px rgba(255,255,255,.06);
+    --bg: #0d1a1f; --stage: #15262c; --ink: #e9f1f3; --ink-2: #b0c1c7; --ink-3: #93a7af; --line: #2c414a; --future: #48606a;
+    --broken: #ff8073; --broken-soft: #3b2324; --healthy: #52cb90; --healthy-soft: #17382c;
+    --you: #f7c264; --you-line: #d99a2b; --you-soft: #362c18; --devon: #9db0ff; --devon-ink: #0d1a1f; --devon-soft: #222f50;
     color-scheme: dark;
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 var(--font); -webkit-font-smoothing: antialiased; }
-a { color: var(--link); text-decoration: none; }
-header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 20px 16px 8px; max-width: 1100px; margin: 0 auto; }
-h1 { font-size: 26px; margin: 0; letter-spacing: -0.02em; }
-header .sub { color: var(--ink-2); font-size: 14px; }
-header a { margin-left: auto; font-size: 14px; }
-main { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 14px;
-  padding: 8px 16px 32px; max-width: 1100px; margin: 0 auto; }
-.devon { background: var(--surface); border-radius: 16px; box-shadow: var(--shadow); padding: 16px; min-width: 0; }
-.devon h2 { font-size: 18px; margin: 0; font-family: var(--mono); letter-spacing: 0; overflow-wrap: anywhere; }
-.meta { color: var(--ink-2); font-size: 13px; margin: 2px 0 12px; }
-.pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 99px; margin-left: 6px; }
-.pill.ok { color: var(--ok); background: var(--ok-soft); } .pill.bad { color: var(--bad); background: var(--bad-soft); }
-.pill.live { color: var(--live); background: var(--live-soft); }
-.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
-.stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
-.stat span { color: var(--ink-3); font-size: 12px; }
-ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
-li { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
-li .state { font-family: var(--mono); font-size: 12px; color: var(--human); }
-li .why { color: var(--ink-2); font-size: 13px; display: block; }
-.empty { color: var(--ink-3); font-size: 14px; padding-top: 8px; }
-.err { color: var(--bad); font-size: 13px; font-family: var(--mono); overflow-wrap: anywhere; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--font); }
+a { color: var(--devon); }
+:focus-visible { outline: 3px solid var(--devon); outline-offset: 2px; }
+h1, h2, p, ul, dl, dd { margin: 0; padding: 0; }
+header, main { max-width: 760px; margin: 0 auto; padding: 0 16px; }
+header { padding-top: 40px; padding-bottom: 20px; }
+h1 { font-size: 30px; line-height: 1.2; text-wrap: balance; }
+header p { color: var(--ink-2); font-size: 18px; margin-top: 4px; }
+header p.need { color: var(--you); font-weight: 600; } header p.down { color: var(--broken); font-weight: 600; }
+main { padding-bottom: 32px; }
+/* One row per Devon, like a list of chats: who, the latest news, when, and what waits for you */
+#fleet { list-style: none; background: var(--stage); border-radius: 14px; overflow: hidden; }
+.row { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; gap: 0 16px; align-items: center; padding: 14px 20px; color: inherit; text-decoration: none; }
+li + li .row { box-shadow: inset 0 1px var(--line); }
+a.row:hover { background: color-mix(in srgb, var(--devon-soft) 55%, var(--stage)); }
+a.row:focus-visible { outline-offset: -3px; border-radius: 14px; }
+.face { position: relative; width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: var(--devon-soft); color: var(--devon); font-size: 22px; font-weight: 700; }
+.face i { position: absolute; right: 0; bottom: 0; width: 16px; height: 16px; border-radius: 50%; background: var(--c); border: 3px solid var(--stage); }
+.ok { --c: var(--healthy); --t: var(--healthy); } .you { --c: var(--you-line); --t: var(--you); } .work { --c: var(--devon); --t: var(--devon); } .down { --c: var(--broken); --t: var(--broken); }
+.row h2 { font-size: 19px; line-height: 1.3; overflow-wrap: anywhere; }
+.news { color: var(--ink-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.news b { color: var(--t); font-weight: 600; }
+.day { color: var(--ink-3); font-size: 15px; }
+.side { align-self: start; display: grid; justify-items: end; gap: 6px; padding-top: 3px; font-size: 14px; color: var(--ink-3); white-space: nowrap; }
+.badge { min-width: 26px; padding: 0 8px; border-radius: 13px; background: var(--you-line); color: #12262d; font-size: 16px; font-weight: 700; text-align: center; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (max-width: 480px) { header { padding-top: 24px; } .row { padding: 14px 12px; gap: 0 12px; } }
 </style>
 </head>
 <body>
 <header>
-  <h1>Devon fleet</h1>
-  <span class="sub" id="sub">loading…</span>
-  <a href="/">← this Devon's scoreboard</a>
+  <h1>Choose a Devon</h1>
+  <p id="sub" role="status">Loading…</p>
 </header>
-<main id="fleet"></main>
+<main><ul id="fleet"></ul></main>
 <script>
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-const mins = s => s == null ? "–" : s < 90 ? `${Math.round(s)}s` : `${Math.round(s / 60)}m`;
+// Links from before this list existed (/#incident-5) go straight to this Devon's own board.
+if (location.pathname === "/" && location.hash) location.replace("/board" + location.hash);
 
-function card(d) {
-  if (!d.ok) return `<section class="devon"><h2>${esc(d.url)}</h2><p class="err">unreachable: ${esc(d.error)}</p></section>`;
-  const st = d.stats || {};
-  const open = (d.open || []).map(i => `<li>#${i.id} <b>${esc(i.workload)}</b> <span class="state">${esc(i.state)}</span>
-      <span class="why">${esc(i.root_cause || i.title)}</span></li>`).join("");
-  const link = d.url ? `<a href="${esc(d.url)}">open</a>` : "";
-  return `<section class="devon">
-    <h2>${esc(d.name)}<span class="pill ${st.open ? "bad" : "ok"}">${st.open ? st.open + " open" : "healthy"}</span>
-      <span class="pill live">${esc(d.mode || "")}</span></h2>
-    <div class="meta">namespace ${esc((d.namespaces || []).join(", "))} ${link}</div>
-    <div class="stats">
-      <div class="stat"><b>${st.resolved ?? 0}</b><span>resolved</span></div>
-      <div class="stat"><b>${st.escalated ?? 0}</b><span>escalated</span></div>
-      <div class="stat"><b>${mins(st.mttr_s)}</b><span>MTTR</span></div>
-      <div class="stat"><b>${((st.tokens || 0) / 1000).toFixed(1)}k</b><span>tokens</span></div>
-    </div>
-    ${open ? `<ul>${open}</ul>` : `<p class="empty">No open incidents.</p>`}
-  </section>`;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const ago = ts => { const m = Math.floor((Date.now() / 1000 - ts) / 60); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : plural(Math.floor(m / 1440), "day") + " ago"; };
+const WORDS = {DETECTED: "Just noticed a problem", TRIAGED: "Finding the cause", INVESTIGATING: "Finding the cause", FIX_PROPOSED: "Fix ready",
+  AWAITING_APPROVAL: "Needs your approval", APPLYING: "Rolling out the fix", VERIFYING: "Checking that it worked", ROLLED_BACK: "Undoing the fix",
+  RESOLVED: "Fixed", ESCALATED: "Handed to an engineer"};
+
+const mood = d => !d.ok ? "down" : d.waiting ? "you" : d.stats?.open ? "work" : "ok";
+const nameOf = d => d.namespaces?.join(", ") || d.name || (d.key || "").replace(/^devon-/, "") || d.url;
+
+function row(d) {
+  const m = mood(d), name = nameOf(d), n = d.news, open = d.stats?.open || 0, day = d.day;
+  const face = `<span class="face ${m}" aria-hidden="true">${esc(name[0].toUpperCase())}<i></i></span>`;
+  if (!d.ok) return `<li><div class="row">${face}<div><h2>${esc(name)}</h2><p class="news down" title="${esc(d.error)}"><b>Can't reach this Devon.</b> It may be restarting. Trying again every few seconds.</p></div></div></li>`;
+  const what = n && (n.state === "RESOLVED" || n.state === "AWAITING_APPROVAL" ? n.fix_title : n.root_cause) || n?.title;
+  const tone = n?.state === "ESCALATED" ? "down" : m;
+  const news = n ? `<b>${esc(WORDS[n.state] || n.state)}:</b> ${esc(what)}` : "<b>All healthy.</b> No problems so far.";
+  const facts = [open ? `${open} open now` : "Nothing open", day && (day.total ? `${day.fixed} of ${plural(day.total, "problem")} fixed in 24 hours` : "no problems in 24 hours"),
+    d.mode === "trust" ? "applies simple fixes itself" : "asks before every fix"].filter(Boolean).join(", ");
+  return `<li><a class="row" href="${esc(d.path)}" data-key="${esc(d.path)}">${face}<div><h2>${esc(name)}</h2><p class="news ${tone}">${news}</p><p class="day">${esc(facts)}</p></div>
+    <div class="side">${n ? `<time>${ago(n.ts)}</time>` : ""}${d.waiting ? `<span class="badge">${d.waiting}<span class="sr"> waiting for your approval</span></span>` : ""}</div></a></li>`;
 }
+
+function show(devons) {
+  const rank = {you: 0, down: 1, work: 2, ok: 3};
+  const html = devons.map((d, n) => [d, n]).sort(([a, x], [b, y]) => rank[mood(a)] - rank[mood(b)] || x - y).map(([d]) => row(d)).join("");
+  if (html !== show.last) {   // redraw only on change, and keep the keyboard where it was
+    const key = document.activeElement?.dataset?.key;
+    $("fleet").innerHTML = show.last = html;
+    if (key) document.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus();
+  }
+  const wait = devons.reduce((s, d) => s + (d.waiting || 0), 0), down = devons.filter(d => !d.ok).length, open = devons.reduce((s, d) => s + (d.stats?.open || 0), 0);
+  say(wait ? `${plural(wait, "fix").replace("fixs", "fixes")} ${wait === 1 ? "needs" : "need"} your approval` : down ? `${down} of ${plural(devons.length, "Devon")} can't be reached`
+    : open ? `Working on ${plural(open, "problem")}. Nothing needs you.` : "Everything is healthy. Nothing needs you.", wait ? "need" : down ? "down" : "");
+}
+function say(text, tone) { const p = $("sub"); p.className = tone; if (p.textContent !== text) p.textContent = text; }
 
 async function load() {
   try {
     const r = await fetch("/api/fleet");
-    const {devons} = await r.json();
-    document.getElementById("fleet").innerHTML = devons.map(card).join("");
-    const down = devons.filter(d => !d.ok).length;
-    document.getElementById("sub").textContent =
-      `${devons.length} Devon${devons.length === 1 ? "" : "s"}${down ? `, ${down} unreachable` : ""} · updated ${new Date().toLocaleTimeString()}`;
-  } catch (e) {
-    document.getElementById("sub").textContent = "could not load /api/fleet: " + e;
-  }
+    if (!r.ok) throw new Error(r.status);
+    show((await r.json()).devons);
+  } catch (e) { say("Can't reach Devon. This page tries again by itself.", "down"); }
 }
 load();
 setInterval(load, 5000);

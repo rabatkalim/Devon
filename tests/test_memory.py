@@ -213,3 +213,25 @@ async def test_postmortems_do_not_push_out_the_runbook():
     plain, _ = await tools.call("runbook_search", {"query": "OOMKilled"})
     both, _ = await tools.call("runbook_search", {"query": "OOMKilled", "postmortems": True})
     assert "raise the limit" in plain and "postmortems/" not in plain and "postmortems/" in both
+
+
+def test_explain_shows_what_the_model_was_given_even_after_a_rule_is_dropped():
+    from agent.memory import explain
+    store = Store(":memory:")
+    memory = Memory(store)
+    old = store.create("demo/api", "demo", "api", "critical", "api OOMKilled")
+    store.update(old, diagnosis={"root_cause": "limit too low", "fix_class": "resources"}, fix={"title": "restore the limit"})
+    store.transition(old, "RESOLVED")
+    memory.record(old)
+    rule = memory.add_rule("never scale redis above 1 replica", "rani")
+    new = store.create("demo/api", "demo", "api", "critical", "api OOMKilled again")
+    assert explain(store, store.get(new)) is None                       # nothing was recalled yet
+
+    text, _ = memory.evidence("demo", "api", set())
+    store.update(new, diagnosis={"recalled": [old, 999]})
+    store.add_step(new, "memory", f"recalled #{old}", text)
+    memory.forget_rule(rule)
+
+    why = explain(store, store.get(new))
+    assert [les["incident_id"] for les in why["lessons"]] == [old] and why["lessons"][0]["worked"].startswith("restore the limit")
+    assert why["rules"] == ["never scale redis above 1 replica (rani)"]

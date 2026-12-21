@@ -1,6 +1,8 @@
 """The blind second opinion: asked only when Trust would act alone, and it can only stop a fix."""
 
 import asyncio
+import re
+from pathlib import Path
 
 import pytest
 
@@ -195,3 +197,11 @@ async def test_pod_recovered_during_the_call_is_no_longer_simple(setup):  # noqa
     inc = await run(m, store)
     assert inc["state"] == "AWAITING_APPROVAL" and m.actor.ran == []
     assert inc["fix"]["assessment"]["level"] != "simple" and "Simple" not in approval_card(inc)
+
+
+def test_the_web_page_has_words_for_every_result():
+    """The page looks the result up by name, so a renamed result would silently disappear from it."""
+    root = Path(__file__).resolve().parent.parent
+    results = set(re.findall(r'"(agreed|disagreed|unavailable)"', (root / "agent" / "second_opinion.py").read_text()))
+    words = re.search(r"const SECOND = \{(.*)\};", (root / "scoreboard" / "index.html").read_text())[1]
+    assert results == {"agreed", "disagreed", "unavailable"} == set(re.findall(r"(\w+): \[", words))

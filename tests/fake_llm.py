@@ -105,6 +105,31 @@ def investigate_and_fix(pack: str) -> dict:
     return d
 
 
+def answer(user: str) -> dict:
+    """Answers for the Ask page: keyword matching over the digest's totals and incident lines."""
+    q = user.rsplit("Question:", 1)[-1].lower()
+    day = json.loads(user.split("## Totals\n", 1)[1].split("\n", 1)[0])
+    rows = [json.loads(line) for line in user.split("## Incidents, newest first\n", 1)[1].splitlines() if line.startswith("{")]
+    if "which" in q or "often" in q:
+        t = day["last 30 days (this month)"]
+        name, count = next(iter(t["by_service"].items()), ("nothing", 0))
+        return {"answer": f"{name} breaks most often: {count} of {t['problems']} problems in the last 30 days.",
+                "incidents": [], "chart": {"group": "service", "hours": 720}}
+    if "engineer" in q:
+        hit = [r for r in rows if r["status"] == "handed to an engineer"][:3]
+        return {"answer": f"The latest {len(hit)} problems Devon handed to an engineer are listed here.", "incidents": [r["id"] for r in hit], "chart": None}
+    if "without" in q or "approval" in q:
+        hit = [r for r in rows if "automatically" in r.get("approved_by", "")][:3]
+        return {"answer": f"Devon applied {day['last 7 days']['fixed_automatically']} fixes without asking in the last 7 days. The latest are listed here.",
+                "incidents": [r["id"] for r in hit], "chart": None}
+    if "24 hours" not in q and "happened" not in q:
+        return {"answer": "This is the offline stand-in, not a real model. It only understands the example questions. Set LLM_BASE_URL to a real model to ask anything.",
+                "incidents": [], "chart": None}
+    t = day["last 24 hours"]
+    return {"answer": f"{t['problems']} problems started in the last 24 hours. Devon fixed {t['fixed']}, {t['handed_to_an_engineer']} went to an engineer and {t['still_open']} are still open.",
+            "incidents": [r["id"] for r in rows[:3]], "chart": {"group": "time", "hours": 24}}
+
+
 @app.post("/v1/chat/completions")
 async def completions(req: Request):
     body = await req.json()
@@ -128,6 +153,8 @@ async def completions(req: Request):
         return _reply(json.dumps(fix(user)))
     if system.startswith("Write a short blameless postmortem"):
         return _reply("## Summary\nScripted postmortem from the fake LLM.\n")
+    if system.startswith("You answer questions about past operations"):
+        return _reply(json.dumps(answer(user)))
     return _reply("Scripted explanation from the fake LLM.")
 
 

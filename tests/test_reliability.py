@@ -242,3 +242,13 @@ async def test_missing_confidence_escalates_with_the_root_cause(make):  # noqa: 
     note = store.transitions(1)[-1]["note"]
     assert "limit too low" in note and "no valid diagnosis confidence" in note
     assert notifier.approvals == [] and host.merged == []
+
+
+async def test_commit_author_comes_from_git_and_unknown_commits_name_nobody(tmp_path, remote):
+    origin, seed = remote
+    r = repo_for(tmp_path, origin)
+    head = await r.sync()
+    who = await r.commit_author(head[:7])
+    assert who == {"name": "t", "ts": int(sh(seed, "show", "-s", "--format=%at", "HEAD"))}
+    for bad in ("deadbeef", None, "--help", "HEAD", 1234567):
+        assert await r.commit_author(bad) is None

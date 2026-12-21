@@ -57,6 +57,7 @@ class FakeRepo:
     async def show(self, sha): return "diff"
     async def restores_previous(self, *a): return True
     async def changed_since(self, base, path): return []
+    async def commit_author(self, sha): return {"name": "Dana", "ts": 1} if sha == "abc1234" else None
     async def commit_branch(self, *a): return "branchsha"
     async def revert(self, sha, msg): return "revertsha"
     async def commit_main(self, *a): return "pmsha"
@@ -297,3 +298,15 @@ async def test_alert_without_an_object_is_dropped_as_an_echo(make):
     await wait_state(store, 2, {"DROPPED"})
     assert "incident #1" in store.transitions(2)[-1]["note"]
     assert len(llm.feedback) == 1  # no model call for the echo
+
+
+async def test_suspect_author_is_read_from_git_not_from_the_model(make):
+    m, store, *_ = make(llm=FakeLLM(diag={**DIAG, "suspect_author": {"name": "someone the model made up", "ts": 0}}))
+    await m.on_signal(sig())
+    await wait_state(store, 1, {"AWAITING_APPROVAL"})
+    assert store.get(1)["diagnosis"]["suspect_author"] == {"name": "Dana", "ts": 1}
+
+    m, store, *_ = make(llm=FakeLLM(diag={**DIAG, "suspect_commit": "fffffff", "suspect_author": {"name": "made up", "ts": 0}}))
+    await m.on_signal(sig())
+    await wait_state(store, 1, {"AWAITING_APPROVAL"})
+    assert store.get(1)["diagnosis"]["suspect_author"] is None

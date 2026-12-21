@@ -4,32 +4,47 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 
 import hmac
 
-from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
-from pydantic import BaseModel
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from pydantic import BaseModel, Field
 
 from agent.complexity import confidence
 from agent.detect import alert_signals
 from agent.kube import token_hours_left
 from agent import metrics as devon_metrics
+from agent.llm.client import LLMError
+from agent import overview
+from agent import memory
 from agent.store import TERMINAL
 
 log = logging.getLogger("devon.server")
 SCOREBOARD = Path(__file__).resolve().parent.parent / "scoreboard" / "index.html"
 FLEET = SCOREBOARD.with_name("fleet.html")
+MAX_OVERVIEW_HOURS = 30 * 24
 OPEN_LIMIT = 10  # open incidents listed per Devon in the fleet view
+# What the board of another Devon may call through this one (/d/<key>/api/...): the board's own calls and nothing
+# else, so not /alerts or /metrics. The other Devon still checks its own API_TOKEN.
+PEER_PATHS = {"GET": re.compile(r"incidents(/\d+)?|overview|mode|health"),
+              "POST": re.compile(r"incidents/(clear|restore|\d+/(approve|reject|explain|clear))|mode|ask")}
+PEER_HEADERS = ("authorization", "x-devon-token", "content-type")
 
 
 class ModeChange(BaseModel):
     mode: str
     who: str = "web"
+
+
+class Question(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
 
 
 class Decision(BaseModel):
@@ -50,6 +65,15 @@ def token_guard(expected: str):
         if expected and not hmac.compare_digest(presented_token(req).encode(), expected.encode()):
             raise HTTPException(401, "missing or wrong token", headers={"WWW-Authenticate": "Bearer"})
     return check
+
+
+def peer_keys(urls: list[str]) -> dict[str, str]:
+    """A short, stable name per peer for its address here: http://devon-shop.devon-system:8088 is /d/devon-shop/.
+    From the URL and not from the peer's health, so the address works while that Devon is down."""
+    urls = list(dict.fromkeys(u.rstrip("/") for u in urls))
+    first = [(urlsplit(u).hostname or "").split(".")[0] for u in urls]
+    return {f if f and not f.isdigit() and first.count(f) == 1 else re.sub(r"[^a-z0-9]+", "-", urlsplit(u).netloc.lower()): u
+            for f, u in zip(first, urls)}
 
 
 def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
@@ -90,6 +114,7 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
             "transitions": [{"to": t["to_state"], "ts": t["ts"], "note": t["note"]} for t in tr],
             # Enough of the diagnosis that the board can show the "why" without opening the incident.
             "suspect_commit": d.get("suspect_commit"), "suspect_change": d.get("suspect_change"),
+            "suspect_author": d.get("suspect_author"),
             "confidence": confidence(d.get("confidence")), "fix_class": d.get("fix_class"),
             "fix_confidence": confidence(fix.get("confidence")),
             "complexity": assessment.get("level"), "complexity_reason": assessment.get("reason"),
@@ -118,6 +143,19 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
             },
         }
 
+    @app.get("/api/overview")
+    async def overview_numbers(hours: int = Query(24, ge=1, le=MAX_OVERVIEW_HOURS)):
+        return await asyncio.to_thread(overview.page, store, hours)
+
+    # Changes nothing, but each question costs a model call, so it needs the token like Explain does.
+    @app.post("/api/ask", dependencies=write)
+    async def ask_devon(q: Question):
+        try:
+            return await manager.ask(q.question.strip())
+        except LLMError as e:
+            log.warning("ask failed: %s", e)
+            raise HTTPException(503, "the model is not available right now")
+
     # Declared before /api/incidents/{iid}/... so "clear" and "restore" are not read as ids.
     @app.post("/api/incidents/clear", dependencies=write)
     async def clear_all():
@@ -143,7 +181,7 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
         if not inc:
             raise HTTPException(404, "no such incident")
         return {**summary(inc), "diagnosis": inc.get("diagnosis"), "fix": inc.get("fix"), "gate": inc.get("gate"),
-                "triage": inc.get("triage"), "signals": store.signals(iid)[-40:], "steps": store.steps(iid)}
+                "triage": inc.get("triage"), "memory": memory.explain(store, inc), "signals": store.signals(iid)[-40:], "steps": store.steps(iid)}
 
     @app.post("/api/incidents/{iid}/approve", dependencies=write)
     async def approve(iid: int, d: Decision):
@@ -202,38 +240,74 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
             "auth": {"api": bool(getattr(settings, "api_token", "")), "webhook": bool(getattr(settings, "webhook_token", ""))},
         }
 
-    def fleet_entry(url: str, health: dict, data: dict) -> dict:
-        items = data.get("incidents") or []
-        return {"url": url, "ok": True, "name": health.get("name"), "namespaces": health.get("namespaces") or [],
+    peers = peer_keys(getattr(settings, "fleet_peers", []) or [])
+
+    def latest(i: dict) -> float:
+        return max([t["ts"] for t in i.get("transitions") or []] or [i.get("created") or 0])
+
+    def fleet_entry(url: str, path: str, health: dict, data: dict, day: dict | None) -> dict:
+        items = [i for i in data.get("incidents") or [] if i.get("state") != "DROPPED"]
+        # The one line shown for this Devon: what waits for a person, else what it works on, else the last news.
+        news = max(items, key=lambda i: (i.get("state") == "AWAITING_APPROVAL", i.get("state") not in TERMINAL, latest(i)), default=None)
+        return {"url": url, "path": path, "ok": True,
+                "news": news and {**{k: news.get(k) for k in ("id", "workload", "state", "title", "root_cause", "fix_title")}, "ts": latest(news)},
+                "waiting": sum(1 for i in items if i.get("state") == "AWAITING_APPROVAL"),
+                "day": {k: day.get(k) for k in ("total", "fixed", "handed")} if day else None, "name": health.get("name"), "namespaces": health.get("namespaces") or [],
                 "mode": health.get("mode"), "stats": data.get("stats") or {},
                 "open": [{k: i.get(k) for k in ("id", "workload", "state", "severity", "title", "created", "root_cause")}
                          for i in items if i.get("state") not in TERMINAL][:OPEN_LIMIT]}
 
-    async def peer(c: httpx.AsyncClient, url: str) -> dict:
+    async def peer(c: httpx.AsyncClient, key: str, url: str) -> dict:
+        path = f"/d/{key}/"
         try:
-            h, d = await asyncio.gather(c.get(f"{url}/api/health"), c.get(f"{url}/api/incidents", params={"limit": 50}))
+            h, d, o = await asyncio.gather(c.get(f"{url}/api/health"), c.get(f"{url}/api/incidents", params={"limit": 50}),
+                                           c.get(f"{url}/api/overview", params={"hours": 24}))
             h.raise_for_status()
             d.raise_for_status()
-            return fleet_entry(url, h.json(), d.json())
+            # A Devon from before /api/overview existed is still listed, only without its daily numbers.
+            return fleet_entry(url, path, h.json(), d.json(), o.json() if o.status_code == 200 else None)
         except Exception as e:  # one Devon being down must not break the page
-            return {"url": url, "ok": False, "error": f"{type(e).__name__}: {str(e)[:200]}"}
+            return {"url": url, "path": path, "key": key, "ok": False, "error": f"{type(e).__name__}: {str(e)[:200]}"}
 
     @app.get("/api/fleet")
     async def fleet():
         """Every Devon in FLEET_PEERS plus this one. Fetched here, not by the browser, so the page
         needs no CORS and the peers' in-cluster addresses don't have to be reachable from a laptop."""
-        own = fleet_entry(getattr(settings, "public_url", "") or "", await healthz(), await incidents(limit=50))
-        peers = [u.rstrip("/") for u in getattr(settings, "fleet_peers", []) or []]
+        own = fleet_entry(getattr(settings, "public_url", "") or "", "/board", await healthz(), await incidents(limit=50),
+                          await asyncio.to_thread(overview.page, store, 24))
         async with httpx.AsyncClient(timeout=3) as c:
-            others = await asyncio.gather(*(peer(c, u) for u in peers))
+            others = await asyncio.gather(*(peer(c, k, u) for k, u in peers.items()))
         return {"devons": [own, *others]}
 
     @app.get("/fleet")
     async def fleet_page():
         return FileResponse(FLEET)
 
-    @app.get("/")
-    async def board():
+    @app.api_route("/d/{key}/api/{path:path}", methods=["GET", "POST"])
+    async def peer_api(key: str, path: str, req: Request):
+        """Another Devon's board, served from this address: its own is inside the cluster, where a browser can't go."""
+        if key not in peers or not PEER_PATHS[req.method].fullmatch(path):
+            raise HTTPException(404, "not found")
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(90, connect=3)) as c:  # Ask and Explain wait for a model
+                r = await c.request(req.method, f"{peers[key]}/api/{path}", params=list(req.query_params.multi_items()), content=await req.body(),
+                                    headers={h: req.headers[h] for h in PEER_HEADERS if h in req.headers})
+        except httpx.HTTPError as e:
+            log.warning("peer %s: %s", key, e)
+            raise HTTPException(502, "can't reach this Devon")
+        return Response(r.content, r.status_code, media_type="application/json")
+
+    @app.get("/d/{key}/")
+    async def peer_board(key: str):
+        return FileResponse(SCOREBOARD) if key in peers else RedirectResponse("/")
+
+    @app.get("/board")
+    async def own_board():
         return FileResponse(SCOREBOARD)
+
+    @app.get("/")
+    async def home():
+        """With several Devons, first choose one; with one there is nothing to choose."""
+        return FileResponse(FLEET if peers else SCOREBOARD)
 
     return app

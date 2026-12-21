@@ -6,487 +6,973 @@
 <title>Devon</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;600&family=Atkinson+Hyperlegible+Next:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
+/* One incident on stage at a time. Colour only ever means state:
+   red = broken, green = healthy, amber = waiting for a person, blue = Devon at work. */
 :root {
-  --bg: #f5f5f7; --surface: #ffffff; --sunk: #f5f5f7; --ink: #1d1d1f; --ink-2: #6e6e73; --ink-3: #86868b;
-  --line: rgba(0,0,0,.08); --glass: rgba(251,251,253,.78);
-  --accent: #0071e3; --accent-ink: #ffffff; --link: #0066cc;
-  --ok: #248a3d; --ok-soft: rgba(52,199,89,.14); --bad: #d70015; --bad-soft: rgba(255,59,48,.12);
-  --human: #c93400; --human-soft: rgba(255,149,0,.15); --live: #0071e3; --live-soft: rgba(0,113,227,.1);
-  --add: rgba(52,199,89,.16); --del: rgba(255,59,48,.13);
-  --shadow: 0 1px 2px rgba(0,0,0,.04), 0 8px 28px rgba(0,0,0,.06);
-  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --bg: #e9eff1; --stage: #ffffff; --ink: #12262d; --ink-2: #455a62; --ink-3: #5a6e76; --line: #d0dbdf; --future: #b4c3c9;
+  --broken: #c42b1c; --broken-soft: #fdecea; --healthy: #17784a; --healthy-soft: #e3f4ea;
+  --you: #8a5200; --you-line: #e29a1f; --you-soft: #fff4dd; --devon: #2b4acb; --devon-ink: #ffffff; --devon-soft: #e8ecfb;
+  --bar-fixed: #17784a; --bar-open: #2b4acb; --bar-handed: #c42b1c;
+  --font: "Atkinson Hyperlegible Next", "Segoe UI", system-ui, sans-serif;
+  --mono: "Atkinson Hyperlegible Mono", ui-monospace, Menlo, Consolas, monospace;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #000000; --surface: #1c1c1e; --sunk: #2c2c2e; --ink: #f5f5f7; --ink-2: #a1a1a6; --ink-3: #8e8e93;
-    --line: rgba(255,255,255,.1); --glass: rgba(22,22,23,.72);
-    --accent: #0a84ff; --link: #2997ff;
-    --ok: #30d158; --ok-soft: rgba(48,209,88,.16); --bad: #ff453a; --bad-soft: rgba(255,69,58,.16);
-    --human: #ff9f0a; --human-soft: rgba(255,159,10,.16); --live: #2997ff; --live-soft: rgba(41,151,255,.14);
-    --add: rgba(48,209,88,.18); --del: rgba(255,69,58,.18);
-    --shadow: 0 0 0 1px rgba(255,255,255,.06);
+    --bg: #0d1a1f; --stage: #15262c; --ink: #e9f1f3; --ink-2: #b0c1c7; --ink-3: #93a7af; --line: #2c414a; --future: #48606a;
+    --broken: #ff8073; --broken-soft: #3b2324; --healthy: #52cb90; --healthy-soft: #17382c;
+    --you: #f7c264; --you-line: #d99a2b; --you-soft: #362c18; --devon: #9db0ff; --devon-ink: #0d1a1f; --devon-soft: #222f50;
+    --bar-fixed: #35a873; --bar-open: #5f78e0; --bar-handed: #e0604f;
     color-scheme: dark;
   }
 }
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.47 var(--font); letter-spacing: -0.022em;
-  -webkit-font-smoothing: antialiased; }
-a { color: var(--link); text-decoration: none; } a:hover { text-decoration: underline; }
-code, .mono { font-family: var(--mono); font-size: .86em; letter-spacing: 0; }
-:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; border-radius: 8px; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100dvh; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--font); -webkit-text-size-adjust: 100%; }
+a { color: var(--devon); }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .55; }
+:focus-visible { outline: 3px solid var(--devon); outline-offset: 2px; }
+code, pre { font-family: var(--mono); }
+h1, h2, h3, p, ol, ul, dl, dd { margin: 0; padding: 0; }
+ol, ul { list-style: none; }
 
-/* navbar */
-.bar { position: sticky; top: 0; z-index: 10; background: var(--glass); backdrop-filter: saturate(180%) blur(20px);
-  -webkit-backdrop-filter: saturate(180%) blur(20px); border-bottom: 1px solid var(--line); }
-.bar-in { max-width: 1080px; margin: 0 auto; padding: 0 22px; height: 56px; display: flex; align-items: center; gap: 14px; }
-.brand { display: inline-flex; align-items: center; gap: 9px; color: var(--ink); font: 600 19px/1 var(--display); letter-spacing: -0.03em; }
-.brand:hover { text-decoration: none; }
-.brand svg { width: 26px; height: 26px; flex: none; }
-.status { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; color: var(--ink-2); letter-spacing: -0.01em;
-  padding-left: 14px; margin-left: 2px; border-left: 1px solid var(--line); white-space: nowrap; }
-.status i { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
-.status.need { color: var(--human); } .status.need i { background: var(--human); box-shadow: 0 0 0 3px var(--human-soft); }
-.status.live { color: var(--live); } .status.live i { background: var(--live); box-shadow: 0 0 0 3px var(--live-soft); animation: pulse 1.4s ease-in-out infinite; }
-.status.down { color: var(--bad); } .status.down i { background: var(--bad); box-shadow: 0 0 0 3px var(--bad-soft); }
-.bar-sp { flex: 1; }
-.mode { font: 600 12px/1 var(--font); letter-spacing: -0.005em; padding: 7px 11px; border: 0; border-radius: 999px; background: var(--sunk); color: var(--ink-2); white-space: nowrap; cursor: pointer; }
-.mode::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; margin-right: 6px; vertical-align: 1px; opacity: .8; }
-.mode.trust { background: var(--ok-soft); color: var(--ok); }
-.nbtn { font: 500 13px/1 var(--font); letter-spacing: -0.01em; border: 0; border-radius: 999px; padding: 8px 14px; cursor: pointer;
-  background: var(--sunk); color: var(--ink); white-space: nowrap; }
-.nbtn:hover:not(:disabled) { filter: brightness(.96); }
-.nbtn.link { background: transparent; color: var(--link); padding: 8px 6px; }
-.nbtn:disabled { opacity: .4; cursor: default; }
-.clear-x { border: 0; background: transparent; color: var(--ink-3); font: 500 13px/1 var(--font); padding: 6px 8px; margin: -6px -8px -6px 0; border-radius: 999px; cursor: pointer; }
-.clear-x:hover { background: var(--sunk); color: var(--ink); }
+/* top bar */
+.top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; padding: 12px 24px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 700; color: var(--ink); text-decoration: none; }
+.brand svg { width: 30px; height: 30px; }
+.back { display: inline-flex; align-items: center; gap: 8px; padding: 6px 0; font-weight: 600; text-decoration: none; }
+.back:hover span { text-decoration: underline; }
+.back svg { width: 10px; height: 17px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.back em { min-width: 24px; padding: 0 7px; border-radius: 12px; background: var(--you-line); color: #12262d; font-style: normal; font-size: 15px; text-align: center; }
+.status { font-weight: 600; color: var(--ink-2); }
+.status.need { color: var(--you); } .status.live { color: var(--devon); } .status.ok { color: var(--healthy); } .status.down { color: var(--broken); }
+.views { display: flex; gap: 4px; }
+.views a { padding: 6px 12px; border-radius: 8px; color: var(--ink-2); text-decoration: none; font-weight: 600; }
+.views a:hover { color: var(--ink); }
+.views a[aria-current="page"] { background: var(--stage); color: var(--ink); }
+.autonomy { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 15px; color: var(--ink-2); }
+.seg { display: flex; padding: 3px; border-radius: 10px; background: var(--stage); border: 1px solid var(--line); }
+.seg button { border: 0; background: transparent; border-radius: 7px; padding: 6px 12px; color: var(--ink-2); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--stage); font-weight: 600; }
+.alert { margin: 0 24px 12px; padding: 10px 16px; border-radius: 8px; background: var(--broken-soft); color: var(--broken); font-weight: 600; }
 
-/* page */
-.wrap { max-width: 1080px; margin: 0 auto; padding: 28px 22px 48px; }
-.list { display: grid; gap: 18px; }
-.empty-note { color: var(--ink-3); text-align: center; padding: 34px 0; font-size: 15px; }
-.alert { margin-bottom: 18px; padding: 12px 18px; border-radius: 14px; background: var(--bad-soft); color: var(--bad); font-size: 14px; font-weight: 500; letter-spacing: -0.01em; }
+/* layout */
+.shell { display: grid; grid-template-columns: 272px minmax(0, 1fr); gap: 12px; padding: 0 24px 24px; align-items: start; }
+.shell.wide { grid-template-columns: minmax(0, 1fr); }
+.stage { background: var(--stage); border-radius: 14px; padding: 18px 28px 20px; min-width: 0; }
 
-/* card */
-.card { background: var(--surface); border-radius: 24px; padding: 28px 32px 22px; box-shadow: var(--shadow); scroll-margin-top: 72px; }
-.card.new { animation: rise .4s ease both; }
-@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-.card.need { box-shadow: 0 0 0 2px var(--human), var(--shadow); }
-.card.quiet { padding: 20px 28px 16px; }
-.card-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 14px; color: var(--ink-2); letter-spacing: -0.01em; }
-.wl { font-weight: 600; color: var(--ink); font-size: 15px; }
-.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--sunk); color: var(--ink-2); letter-spacing: -0.005em; }
-.pill.ok { background: var(--ok-soft); color: var(--ok); } .pill.bad { background: var(--bad-soft); color: var(--bad); }
-.pill.human { background: var(--human-soft); color: var(--human); } .pill.live { background: var(--live-soft); color: var(--live); }
-.pill.live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: pulse 1.4s ease-in-out infinite; }
-@keyframes pulse { 50% { opacity: .25; } }
-.top-sp { flex: 1; }
-.dur { font-variant-numeric: tabular-nums; color: var(--ink-3); }
+/* queue */
+.queue { overflow-y: auto; padding: 4px 8px 4px 4px; }
+.queue h2 { font-size: 15px; font-weight: 600; color: var(--ink-2); margin: 14px 8px 4px; }
+.queue h2:first-child { margin-top: 0; }
+.q { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 0 10px; width: 100%; text-align: left; border: 0; border-radius: 10px;
+  padding: 9px 10px; background: transparent; }
+.q:hover { background: color-mix(in srgb, var(--stage) 55%, transparent); }
+.q[aria-current="true"] { background: var(--stage); }
+.q i { width: 12px; height: 12px; border-radius: 50%; margin-top: 6px; background: var(--c); }
+.q b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q time { font-size: 14px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.q span { grid-column: 2 / -1; font-size: 14px; color: var(--ink-2); }
+.broken { --c: var(--broken); } .healthy { --c: var(--healthy); } .you { --c: var(--you-line); } .devon { --c: var(--devon); } .muted { --c: var(--future); }
+.queue-foot { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 14px 10px 4px; }
+.link { border: 0; background: transparent; padding: 4px 0; color: var(--devon); text-decoration: underline; text-underline-offset: 3px; font-size: 15px; }
 
-.rc-label { margin: 18px 0 6px; font-size: 13px; font-weight: 600; color: var(--ink-3); text-transform: none; letter-spacing: -0.005em; }
-.cause { font: 600 clamp(21px, 2.6vw, 28px)/1.22 var(--display); letter-spacing: -0.032em; margin: 0; max-width: 46ch; text-wrap: pretty; }
-.card.quiet .cause { font-size: 19px; line-height: 1.3; letter-spacing: -0.022em; }
+/* headline */
+.where { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; color: var(--ink-2); }
+.where strong { color: var(--ink); font-size: 18px; }
+.where .state { font-weight: 600; color: var(--t, var(--c)); }
+.where .you { --t: var(--you); }
+.where .dur { font-variant-numeric: tabular-nums; }
+.where .link { margin-left: auto; }
+.cause { font-size: clamp(22px, 2.15vw, 30px); line-height: 1.22; font-weight: 700; max-width: 52ch; margin-top: 4px; text-wrap: balance;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.cause.long { font-size: 19px; line-height: 1.35; max-width: 90ch; text-wrap: pretty; }
 .cause.pending { color: var(--ink-3); }
-.doing { margin-top: 8px; font-size: 15px; color: var(--live); }
 
-.facts { display: flex; flex-wrap: wrap; gap: 10px 28px; margin-top: 18px; font-size: 14px; }
-.fact small { display: block; font-size: 12px; color: var(--ink-3); margin-bottom: 2px; letter-spacing: -0.005em; }
-.fact span { color: var(--ink); }
-.meter { display: inline-flex; align-items: center; gap: 8px; }
-.meter u { position: relative; display: inline-block; width: 64px; height: 5px; border-radius: 3px; background: var(--sunk); overflow: hidden; text-decoration: none; }
-.meter u::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--v); background: var(--ok); border-radius: 3px; }
-.meter.low u::after { background: var(--human); }
-.evidence { margin: 16px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 14px; color: var(--ink-2); }
-.evidence li { padding-left: 16px; position: relative; letter-spacing: -0.01em; }
-.evidence li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 5px; height: 5px; border-radius: 50%; background: var(--ink-3); }
+/* the two sides of one incident */
+.tabs { display: flex; gap: 24px; margin-top: 10px; border-bottom: 1px solid var(--line); }
+.tabs button { border: 0; background: transparent; padding: 6px 2px 8px; font-weight: 600; color: var(--ink-2); border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--devon); }
 
-.fix { margin-top: 20px; padding: 16px 18px; background: var(--sunk); border-radius: 16px; display: flex; align-items: center; gap: 12px 18px; flex-wrap: wrap; font-size: 15px; }
-.fix b { font-weight: 600; } .fix .sp { flex: 1; }
-.actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 16px; }
-.btn { font: 500 15px/1 var(--font); letter-spacing: -0.01em; border-radius: 999px; padding: 11px 20px; border: 0; cursor: pointer; background: var(--sunk); color: var(--ink); }
-.btn.primary { background: var(--accent); color: var(--accent-ink); }
-.btn.primary:hover { filter: brightness(1.08); }
-.btn.ghost { background: transparent; color: var(--link); padding: 11px 10px; }
-.btn.danger { background: transparent; color: var(--bad); box-shadow: inset 0 0 0 1px var(--bad); }
-.btn:disabled { opacity: .5; cursor: default; }
-.reason { font: 15px var(--font); letter-spacing: -0.01em; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 10px 16px; min-width: 0; flex: 1 1 220px; max-width: 340px; }
-.note { margin-top: 16px; padding: 12px 16px; border-radius: 14px; font-size: 14px; letter-spacing: -0.01em; }
-.note b { font-weight: 600; } .note.ok { background: var(--ok-soft); } .note.ok b { color: var(--ok); }
-.note.human { background: var(--human-soft); } .note.human b { color: var(--human); }
-.acts { margin-top: 14px; display: grid; gap: 8px; font-size: 14px; }
-.acts > b { font-weight: 600; font-size: 13px; color: var(--ink-3); }
-.act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
-.act .why { color: var(--ink-2); flex-basis: 100%; padding-left: 2px; }
-.msg { font-size: 14px; color: var(--ink-2); margin-top: 10px; white-space: pre-wrap; }
+/* the git graph */
+.graph { margin: 12px 0 6px; }
+.graph svg { display: block; width: 100%; height: 146px; overflow: visible; }
+.graph text { font: 15px var(--font); fill: var(--ink-3); }
+.graph text.on { fill: var(--ink); font-weight: 600; }
+.graph text.t { font-size: 13px; font-variant-numeric: tabular-nums; }
+.graph text.c { fill: var(--t, var(--c)); font-weight: 600; }
+.graph text.you { --t: var(--you); }
+.graph path { fill: none; stroke-width: 5; stroke-linecap: round; stroke: var(--c); }
+.graph path.future { stroke: var(--future); stroke-width: 3; stroke-dasharray: 1 8; }
+.graph circle { fill: var(--c); }
+.graph circle.open { fill: var(--stage); stroke: var(--future); stroke-width: 3; }
+.graph .beat { transform-box: fill-box; transform-origin: center; opacity: .25; animation: beat 1.6s ease-out infinite; }
+.graph.merging .merge { stroke-dasharray: 1; animation: draw .9s ease-out both; }
+@keyframes beat { from { transform: scale(.6); opacity: .45; } to { transform: scale(1.35); opacity: 0; } }
+@keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+
+/* what broke / what you decide */
+.body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 20px 28px; }
+.body.single { grid-template-columns: minmax(0, 1fr); }
+.body h2 { font-size: 19px; line-height: 1.3; margin-bottom: 8px; text-wrap: balance; }
+.block + .block { margin-top: 18px; }
+.title { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 16px; }
+.prose { max-width: 68ch; color: var(--ink-2); text-wrap: pretty; overflow-wrap: anywhere; }
+.prose code, .checks code { font-size: .92em; color: var(--ink); }
+.diff { margin: 0; border: 1px solid var(--line); border-radius: 8px; padding: 8px 0; overflow: auto; max-height: 300px; font-size: 14px; line-height: 1.6; }
+.diff span { display: block; padding: 0 14px; width: max-content; min-width: 100%; color: var(--ink-2); }
+.diff .a { background: var(--healthy-soft); color: var(--healthy); font-weight: 600; }
+.diff .d { background: var(--broken-soft); color: var(--broken); font-weight: 600; }
+.diff .h { color: var(--ink-3); }
+.panel { border-radius: 12px; padding: 14px 18px 16px; background: var(--bg); }
+.panel.ask { background: var(--you-soft); box-shadow: inset 0 0 0 2px var(--you-line); }
+.panel.bad { background: var(--broken-soft); } .panel.good { background: var(--healthy-soft); }
+.checks { display: grid; gap: 4px; }
+.checks li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; }
+.checks svg { width: 20px; height: 20px; margin-top: 2px; fill: none; stroke: var(--c); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.btn { border: 1px solid var(--ink-3); background: var(--stage); border-radius: 8px; padding: 10px 16px; font-weight: 600; }
+.btn:hover:not(:disabled) { border-color: var(--ink); }
+.btn.primary { background: var(--devon); border-color: var(--devon); color: var(--devon-ink); }
+.btn.big { flex: 1 1 auto; font-size: 18px; }
+.field { display: block; margin-top: 8px; font-weight: 600; }
+.field input { display: block; width: 100%; margin-top: 4px; padding: 10px 12px; font-weight: 400; background: var(--stage); border: 1px solid var(--ink-3); border-radius: 8px; }
+.err { color: var(--broken); font-weight: 600; margin-top: 6px; }
+.msg { margin-top: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg:empty { display: none; }
+.after { margin-top: 8px; }
 
-/* lifecycle track */
-.track { list-style: none; margin: 24px 0 0; padding: 0; display: grid; grid-template-columns: repeat(8, 1fr); gap: 0; }
-.track li { position: relative; font-size: 11px; color: var(--ink-3); text-align: center; padding-top: 16px; letter-spacing: -0.005em; }
-.track li::before { content: ""; position: absolute; top: 4px; left: 0; right: 0; height: 2px; background: var(--sunk); }
-.track li:first-child::before { left: 50%; } .track li:last-child::before { right: 50%; }
-.track li::after { content: ""; position: absolute; top: 0; left: calc(50% - 5px); width: 10px; height: 10px; border-radius: 50%; background: var(--surface); box-shadow: inset 0 0 0 2px var(--sunk); }
-.track li.done { color: var(--ink-2); } .track li.done::before { background: var(--ok); } .track li.done::after { background: var(--ok); box-shadow: none; }
-.track li.now { color: var(--ink); font-weight: 600; } .track li.now::before { background: linear-gradient(90deg, var(--ok) 50%, var(--sunk) 50%); }
-.track li.now::after { background: var(--live); box-shadow: 0 0 0 4px var(--live-soft); }
-.track li.now.wait::after { background: var(--human); box-shadow: 0 0 0 4px var(--human-soft); }
-.track li.fail { color: var(--bad); font-weight: 600; } .track li.fail::after { background: var(--bad); box-shadow: 0 0 0 4px var(--bad-soft); }
-.track li.fail::before { background: linear-gradient(90deg, var(--ok) 50%, var(--sunk) 50%); }
-.track li.win::after { background: var(--ok); box-shadow: 0 0 0 4px var(--ok-soft); } .track li.win { color: var(--ok); font-weight: 600; }
+/* evidence */
+.evidence .q { padding: 6px 0; } .evidence .q:hover b { text-decoration: underline; }
+.evidence .lead { font-size: 18px; line-height: 1.4; margin-bottom: 10px; text-wrap: pretty; }
+.evidence .dim { color: var(--ink-2); margin-top: 8px; }
+.evidence[hidden] { display: none !important; }
+.evidence { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 32px; padding-top: 16px; font-size: 15px; }
+.evidence h2 { font-size: 17px; margin-bottom: 6px; }
+.evidence h2:not(:first-child) { margin-top: 18px; }
+.steps li { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 10px; padding: 5px 0; }
+.steps time { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.steps small { display: block; color: var(--ink-3); font-size: 14px; overflow-wrap: anywhere; }
+.plain li { padding: 3px 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 16px; }
+.facts dt { color: var(--ink-3); } .facts dd { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 
-/* behind the scenes */
-details.bts { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; }
-details.bts > summary { cursor: pointer; list-style: none; font-size: 14px; color: var(--link); display: inline-flex; align-items: center; gap: 6px; }
-details.bts > summary::-webkit-details-marker { display: none; }
-details.bts > summary::after { content: "›"; font-size: 18px; line-height: 1; transition: transform .2s; display: inline-block; }
-details.bts[open] > summary::after { transform: rotate(90deg); }
-.bts-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 28px; margin-top: 18px; }
-.bts h4 { margin: 0 0 10px; font: 600 15px/1.2 var(--display); letter-spacing: -0.02em; }
-.steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
-.steps li { display: grid; grid-template-columns: 46px 1fr; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; letter-spacing: -0.01em; }
-.steps li:last-child { border-bottom: 0; }
-.steps time { color: var(--ink-3); font-variant-numeric: tabular-nums; text-align: right; }
-.steps .what { color: var(--ink); } .steps .what.llm { color: var(--live); font-weight: 500; }
-.steps .det { color: var(--ink-3); font-family: var(--mono); font-size: 11.5px; display: block; margin-top: 2px; overflow-wrap: anywhere; }
-.checks { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; }
-.checks .pill { font-weight: 500; }
-pre { margin: 0 0 18px; background: var(--sunk); border-radius: 14px; padding: 14px 16px; overflow-x: auto; font: 12px/1.55 var(--mono); letter-spacing: 0; max-height: 340px; }
-pre .a { background: var(--add); display: block; margin: 0 -16px; padding: 0 16px; }
-pre .d { background: var(--del); display: block; margin: 0 -16px; padding: 0 16px; }
-pre .h { color: var(--ink-3); display: block; }
-pre .c { display: block; }
-.sig { white-space: pre-wrap; }
+/* overview, for someone who runs the team rather than the cluster */
+.overview .seg { width: max-content; max-width: 100%; background: var(--bg); }
+.bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 24px; }
+.self { color: var(--ink-2); } .self b { color: var(--ink); font-weight: 600; } .self.bad b { color: var(--broken); }
+.self::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 8px; background: var(--healthy); }
+.self.bad::before { background: var(--broken); border-radius: 2px; }
+.overview h1 { font-size: clamp(24px, 2.5vw, 34px); line-height: 1.18; max-width: 60ch; margin-top: 14px; text-wrap: balance; }
+.sub { font-size: 17px; color: var(--ink-2); margin-top: 3px; }
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 12px 0; margin: 14px 0 16px; padding: 12px 0; border-block: 1px solid var(--line); }
+.figures > div { padding: 0 18px; border-left: 1px solid var(--line); } .figures > div:first-child { padding-left: 0; border-left: 0; }
+.figures dt { color: var(--ink-2); font-size: 15px; } .figures dd { font-size: 27px; line-height: 1.25; font-weight: 700; }
+.figures dd small { display: block; font-size: 14px; line-height: 1.35; font-weight: 400; color: var(--ink-3); }
+.charts { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr) minmax(0, 1.05fr); gap: 20px 36px; }
+#attention { margin: 4px 0 0 -10px; } #attention .q:hover { background: var(--bg); } #attention p { padding: 4px 10px; color: var(--ink-2); }
+.charts h2 { font-size: 18px; } .charts section { min-width: 0; display: flex; flex-direction: column; }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 18px; font-size: 15px; color: var(--ink-2); margin: 2px 0 6px; }
+.legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 7px; background: var(--b); }
+.fixed { --b: var(--bar-fixed); } .open { --b: var(--bar-open); } .handed { --b: var(--bar-handed); }
+.plot { position: relative; flex: 1; min-height: 170px; }
+.plot svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.plot path { fill: var(--b); } .plot line { stroke: var(--line); }
+.plot text { font: 14px var(--font); fill: var(--ink-3); font-variant-numeric: tabular-nums; }
+.plot .slot { fill: transparent; } .plot g:hover .slot, .plot g:focus .slot { fill: var(--ink); fill-opacity: .06; }
+.plot g:focus { outline: none; } .plot g:focus-visible .slot { stroke: var(--devon); stroke-width: 2; }
+.tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--stage); border-radius: 8px; padding: 7px 12px; font-size: 14px; white-space: pre-line; top: 0; }
+.table { overflow: auto; flex: 1; min-height: 0; }
+.table table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.table th, .table td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--line); font-weight: 400; }
+.table th:first-child { text-align: left; } .table thead th { font-weight: 600; }
+.causes li { margin-top: 7px; } .causes div { display: flex; justify-content: space-between; gap: 12px; }
+.causes b { font-variant-numeric: tabular-nums; }
+.causes i { display: block; height: 8px; border-radius: 0 4px 4px 0; background: var(--ink-3); width: var(--w); min-width: 4px; margin-top: 2px; }
 
+/* ask */
+.ask-page h1 { font-size: 26px; line-height: 1.25; }
+.ask-row { display: flex; gap: 10px; margin-top: 12px; max-width: 900px; }
+.ask-row input { flex: 1; min-width: 0; font-size: 18px; padding: 11px 14px; background: var(--stage); border: 1px solid var(--ink-3); border-radius: 8px; }
+.tries { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.tries button { border: 0; border-radius: 8px; padding: 7px 12px; background: var(--bg); color: var(--ink); font-size: 15px; }
+.tries button:hover { background: var(--line); }
+.reply { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 20px 48px; margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+.reply.single { grid-template-columns: minmax(0, 1fr); }
+.reply h2 { font-size: 17px; color: var(--ink-2); font-weight: 600; }
+.reply h3 { font-size: 17px; }
+.answer { font-size: 21px; line-height: 1.42; margin-top: 6px; max-width: 56ch; white-space: pre-wrap; overflow-wrap: anywhere; text-wrap: pretty; }
+.cites { margin: 12px 0 0 -10px; max-width: 520px; } .cites .q:hover { background: var(--bg); }
+.small { margin-top: auto; padding-top: 12px; font-size: 15px; color: var(--ink-3); }
+.reply section { min-width: 0; display: flex; flex-direction: column; }
 
-@media (max-width: 760px) {
-  .wrap { padding: 16px 16px 32px; }
-  .bar-in { padding: 0 16px; gap: 10px; }
-  .mode { display: none; }
-  .status { padding-left: 10px; }
+/* hover help: one box that names the thing under the pointer and says what it means */
+[data-help] { cursor: help; } button[data-help], a[data-help], .q [data-help] { cursor: pointer; }
+.graph g[data-help]:hover circle:not(.beat) { stroke: var(--ink); stroke-width: 3; } .graph .hit { fill: transparent; stroke: transparent; stroke-width: 20; pointer-events: all; }
+.graph path.hit { fill: none; pointer-events: stroke; }
+.checks li[data-help]:hover, .figures > div[data-help]:hover dt, .legend span:hover, .causes li:hover span, .facts dt[data-help]:hover { text-decoration: underline dotted; text-underline-offset: 4px; }
+.checks li[data-help]:hover svg { text-decoration: none; }
+#help { position: fixed; z-index: 20; left: 0; top: 0; max-width: 300px; padding: 10px 14px; border-radius: 10px; background: var(--ink); color: var(--stage); font-size: 15px; line-height: 1.4; pointer-events: none; box-shadow: 0 6px 20px rgb(0 0 0 / .25); }
+#help b { display: block; font-size: 16px; }
+
+dialog { border: 0; border-radius: 14px; padding: 24px 28px; max-width: 460px; width: calc(100% - 32px); background: var(--stage); color: var(--ink); box-shadow: 0 16px 48px rgb(0 0 0 / .3); }
+dialog::backdrop { background: rgb(8 20 25 / .55); }
+dialog h2 { font-size: 22px; line-height: 1.3; margin-bottom: 8px; }
+
+/* On a computer the page itself never scrolls; only a long list or diff scrolls inside its own area. */
+@media (min-width: 981px) and (min-height: 600px) {
+  body { height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+  .top { padding: 10px 24px; }
+  .shell { flex: 1; min-height: 0; align-items: stretch; padding-bottom: 14px; }
+  .shell, .shell > * { min-height: 0; }
+  .stage, #p-fix { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  #p-fix, .body, .charts { flex: 1; min-height: 0; }
+  .body > *, .evidence > * { min-height: 0; overflow-y: auto; }
+  .evidence { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+  .body { grid-template-rows: minmax(0, 1fr); }
+  .charts > * { min-height: 0; } #attention, .causes { min-height: 0; overflow-y: auto; }
+  .reply { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); } .reply > * { min-height: 0; overflow-y: auto; }
 }
-@media (max-width: 480px) {
-  .wide, .status span { display: none; }
-  .status { border-left: 0; padding-left: 0; }
-  .brand { font-size: 17px; }
-  .card { padding: 22px 20px 18px; border-radius: 20px; }
-  .bts-grid { grid-template-columns: 1fr; }
-  .track li { font-size: 0; } .track li.now, .track li.fail, .track li.win { font-size: 11px; }
+@media (max-width: 980px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .queue { max-height: 232px; }
+  .body, .evidence, .charts, .reply { grid-template-columns: minmax(0, 1fr); }
+  .body .decide { order: -1; }
+}
+@media (max-width: 600px) {
+  .top { padding: 12px 16px; } .shell { padding: 0 8px 12px; } .alert { margin: 0 8px 12px; }
+  .stage { padding: 18px 16px 24px; }
+  .autonomy { margin-left: 0; width: 100%; } .autonomy > span { display: none; } .seg { flex: 1; } .seg button { flex: 1; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
-<nav class="bar" aria-label="Devon">
-  <div class="bar-in">
-    <a class="brand" href="/" aria-label="Devon">
-      <svg viewBox="0 0 26 26" aria-hidden="true"><defs><linearGradient id="dg" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0" stop-color="#0a84ff"/><stop offset="1" stop-color="#30d158"/></linearGradient></defs>
-        <rect width="26" height="26" rx="7.5" fill="url(#dg)"/>
-        <path d="M5 14h4l2-5 3.5 9 2.2-5.5H21" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      Devon</a>
-    <span class="status" id="status" role="status"><i></i><span>Connecting…</span></span>
-    <span class="bar-sp"></span>
-    <button class="mode" id="mode" hidden></button>
-    <button class="nbtn link" id="restore" hidden>Restore cleared</button>
-    <button class="nbtn" id="clear" disabled title="Hide resolved and escalated incidents. Nothing is deleted.">Clear<span class="wide"> finished</span></button>
+<header class="top">
+  <a class="back" id="back" href="/" hidden data-help="All Devons" data-text="Back to the list, to open another Devon."><svg viewBox="0 0 12 20" aria-hidden="true"><path d="M10 2 2 10l8 8"/></svg><span>All Devons</span><em hidden></em></a>
+  <a class="brand" id="brand" href="#">
+    <svg viewBox="0 0 30 30" aria-hidden="true" fill="none" stroke-width="3.4" stroke-linecap="round">
+      <path d="M3 8h5" stroke="var(--healthy)"/><path d="M8 8h14" stroke="var(--broken)"/><path d="M22 8h5" stroke="var(--healthy)"/>
+      <path d="M8 8c0 10 2 14 7 14s7-4 7-14" stroke="var(--devon)"/></svg>
+    <span id="who">Devon</span></a>
+  <nav class="views" aria-label="Pages"><a href="#" id="to-incidents" data-help="Incidents" data-text="What broke, the fix Devon proposes, and the button to approve it.">Incidents</a><a href="#overview" id="to-overview" data-help="Overview" data-text="How things went over a period: what was fixed, how fast, and why things broke.">Overview</a><a href="#ask" id="to-ask" data-help="Ask" data-text="Type a question about past problems and fixes. Asking never changes anything.">Ask</a></nav>
+  <span class="status" id="status" role="status">Connecting…</span>
+  <div class="autonomy" id="autonomy" role="group" aria-labelledby="autonomy-l" hidden>
+    <span id="autonomy-l">Who applies a fix?</span>
+    <div class="seg">
+      <button data-mode="notrust" data-help="I approve each fix" data-text="Devon prepares each fix and waits. Nothing is applied until a person approves it. Also called NoTrust mode.">I approve each</button>
+      <button data-mode="trust" data-help="Devon applies simple fixes" data-text="Devon applies a fix by itself only when it is simple, low risk and passed every check. The rest still wait for a person. Also called Trust mode.">Devon, if simple</button>
+    </div>
   </div>
-</nav>
-<main class="wrap">
-  <div class="alert" id="alert" role="status" hidden></div>
-  <div class="list" id="l-all"><p class="empty-note">Loading…</p></div>
-</main>
+  <div id="help" role="tooltip" hidden><b></b><span></span></div>
+</header>
+<div class="alert" id="alert" role="alert" hidden></div>
+<div class="shell" id="shell">
+  <nav class="queue" id="side" aria-label="Incidents">
+    <div id="queue"></div>
+    <div class="queue-foot">
+      <button class="link" id="clear" hidden data-help="Clear closed" data-text="Hides closed incidents from this list. Nothing is deleted, and you can show them again.">Clear closed</button>
+      <button class="link" id="restore" hidden></button>
+    </div>
+  </nav>
+  <main class="stage" id="incident">
+    <div id="head"><h1 class="cause pending">Loading incidents…</h1></div>
+    <div class="tabs" id="tabs" role="tablist" aria-label="About this incident" hidden>
+      <button role="tab" id="t-fix" data-help="Fix" data-text="What broke, what Devon wants to change, and your decision." data-tab="fix" aria-controls="p-fix">Fix</button>
+      <button role="tab" id="t-why" data-help="Why" data-text="Why Devon chose this fix, and what happened with similar problems before." data-tab="why" aria-controls="p-why">Why</button>
+      <button role="tab" id="t-evidence" data-help="Evidence" data-text="The facts behind it: what Devon saw, step by step, and every safety check." data-tab="evidence" aria-controls="p-evidence">Evidence</button>
+    </div>
+    <div role="tabpanel" id="p-fix" aria-labelledby="t-fix">
+      <div class="graph" id="graph"></div>
+      <div class="body" id="body">
+        <div id="left" tabindex="0" role="region" aria-label="The change"></div>
+        <div class="decide" id="right"><div id="panel"></div><p class="msg" id="msg" role="status"></p></div>
+      </div>
+    </div>
+    <div role="tabpanel" id="p-why" aria-labelledby="t-why" class="evidence" hidden></div>
+    <div role="tabpanel" id="p-evidence" aria-labelledby="t-evidence" class="evidence" hidden></div>
+  </main>
+  <main class="stage overview" id="view-overview" hidden>
+    <div class="bar"><div class="seg" role="group" aria-label="Period">
+      <button data-hours="1">Last hour</button><button data-hours="24">24 hours</button><button data-hours="168">7 days</button><button data-hours="720">30 days</button>
+    </div><p class="self" id="o-self" data-help="Is Devon itself working?" data-text="Detectors are the four ways Devon looks for problems. If one goes silent, Devon could miss something."></p></div>
+    <div id="o-top" aria-live="polite"><h1>Loading…</h1></div>
+    <div class="charts" id="o-charts">
+      <section id="o-time"><div class="title"><h2>Problems over time</h2><button class="link" id="as-table" aria-pressed="false">Show as table</button></div>
+        <div class="legend"><span data-help="Fixed" data-text="The fix was applied and the service stayed healthy afterwards."><i class="fixed"></i>Fixed</span><span data-help="Still open" data-text="Devon is working on it, or it waits for a person."><i class="open"></i>Still open</span><span data-help="Handed to an engineer" data-text="Devon found no fix it is allowed to make, so a person has to solve it."><i class="handed"></i>Handed to an engineer</span></div>
+        <div class="plot" id="plot"></div><div class="table" id="o-table" tabindex="0" role="region" aria-label="Problems over time" hidden></div></section>
+      <section id="o-causes"><h2>What caused them</h2><ul class="causes" id="causes"></ul></section>
+      <section><h2>Needs attention</h2><div id="attention" tabindex="0" role="region" aria-label="Needs attention"></div></section>
+    </div>
+  </main>
+  <main class="stage ask-page" id="view-ask" hidden>
+    <h1 id="ask-h">Ask Devon about past problems and fixes</h1>
+    <form id="ask-form"><div class="ask-row"><input id="question" aria-labelledby="ask-h" maxlength="500" autocomplete="off" required><button class="btn primary" id="ask-go">Ask</button></div></form>
+    <div class="tries" role="group" aria-label="Example questions"><button>What happened in the last 24 hours?</button><button>Which service breaks most often?</button><button>What was handed to an engineer?</button><button>What was fixed without approval?</button></div>
+    <div id="reply" aria-live="polite"></div>
+    <p class="small">An AI model answers from the last 30 days of incidents, so check important answers. Nothing can be changed from this page.</p>
+  </main>
+</div>
+
+<dialog id="trust-dialog" aria-labelledby="trust-h">
+  <form method="dialog">
+    <h2 id="trust-h">Let Devon apply simple fixes?</h2>
+    <p>Devon will apply a fix without asking only when it is simple, low risk and passed every check. Everything else still waits for you, and you can switch back at any time.</p>
+    <div class="btns"><button class="btn" value="">I approve each</button><button class="btn primary" value="yes">Let Devon apply them</button></div>
+  </form>
+</dialog>
+<dialog id="explain-dialog" aria-labelledby="explain-h">
+  <form method="dialog"><h2 id="explain-h">In plain words</h2><p class="msg" id="explain" role="status"></p><div class="btns"><button class="btn primary">Close</button></div></form>
+</dialog>
+<dialog id="token-dialog" aria-labelledby="token-h">
+  <form method="dialog">
+    <h2 id="token-h">Enter the API token</h2>
+    <p>This Devon only accepts changes from people who have its token (API_TOKEN in its settings). This browser will remember it.</p>
+    <label class="field">API token<input id="token" type="password" autocomplete="off"></label>
+    <div class="btns"><button class="btn primary" value="yes">Save token</button><button class="btn" value="" formnovalidate>Cancel</button></div>
+  </form>
+</dialog>
 
 <script>
+// This page also serves the other Devons, at /d/<name>/: same page, their data. Each may have its own token.
+const BASE = (/^\/d\/[^/]+/.exec(location.pathname) || [""])[0], TOKEN_KEY = "devon-token" + BASE.replaceAll("/", "-");
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const dur = (s) => s == null ? "–" : s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.floor(s/60)}m ${String(Math.round(s%60)).padStart(2,"0")}s` : `${Math.floor(s/3600)}h ${Math.round((s%3600)/60)}m`;
+const dur = (s) => s < 60 ? `${Math.round(s)}s` : s < 3600 ? `${Math.floor(s / 60)}m ${String(Math.floor(s % 60)).padStart(2, "0")}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const safeUrl = (u) => /^https:\/\//.test(u || "") ? u : null;
+const sentence = (s) => s ? s[0].toUpperCase() + s.slice(1) : "";
+const stamp = (ts) => new Date(ts * 1000).toLocaleString("en-GB", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+const pct = (v) => Number.isFinite(v) ? `${Math.round(v * 1000) / 10}%` : "unknown";
 
-const LIVE = ["DETECTED","TRIAGED","INVESTIGATING","FIX_PROPOSED","APPLYING","VERIFYING","ROLLED_BACK"];
-const STAGES = [["DETECTED","Detect"],["TRIAGED","Triage"],["INVESTIGATING","Investigate"],["FIX_PROPOSED","Fix"],
-  ["AWAITING_APPROVAL","Approve"],["APPLYING","Apply"],["VERIFYING","Verify"],["RESOLVED","Resolved"]];
-const STATE_LABEL = {DETECTED:"Detected", TRIAGED:"Triaged", INVESTIGATING:"Investigating", FIX_PROPOSED:"Fix proposed",
-  AWAITING_APPROVAL:"Awaiting approval", APPLYING:"Applying", VERIFYING:"Verifying", RESOLVED:"Resolved",
-  ROLLED_BACK:"Rolled back", ESCALATED:"Escalated", DROPPED:"Noise"};
-const STATE_TONE = {RESOLVED:"ok", ESCALATED:"bad", ROLLED_BACK:"bad", AWAITING_APPROVAL:"human", DROPPED:""};
-const TOOL = {k8s_get:"Inspecting resources", k8s_events:"Reading events", k8s_logs:"Reading logs", prom_query:"Querying Prometheus",
-  git_log:"Reading recent commits", git_show:"Reading a commit diff", read_manifest:"Reading manifests",
-  argocd_status:"Checking ArgoCD", runbook_search:"Searching runbooks"};
+const CLOSED = ["RESOLVED", "ESCALATED", "DROPPED"];
+// state -> [words, tone]
+const STATE = {
+  DETECTED: ["Just noticed", "devon"], TRIAGED: ["Finding the cause", "devon"], INVESTIGATING: ["Finding the cause", "devon"],
+  FIX_PROPOSED: ["Fix ready", "devon"], AWAITING_APPROVAL: ["Waiting for your approval", "you"], APPLYING: ["Rolling out the fix", "devon"],
+  VERIFYING: ["Checking that it worked", "devon"], ROLLED_BACK: ["Undoing the fix", "broken"], RESOLVED: ["Fixed", "healthy"],
+  ESCALATED: ["Needs an engineer", "broken"], DROPPED: ["Ignored as noise", "muted"],
+};
+const stateOf = (i) => STATE[i.state] || [i.state, "muted"];
+const LEVEL = {simple: "L1 simple", moderate: "L2 moderate", complex: "L3 complex"};
+const TOOL = {k8s_get: "Inspecting resources", k8s_events: "Reading events", k8s_logs: "Reading logs", prom_query: "Querying Prometheus",
+  git_log: "Reading recent commits", git_show: "Reading a commit", read_manifest: "Reading manifests",
+  argocd_status: "Checking ArgoCD", runbook_search: "Searching runbooks"};
+const STEP = {evidence: "Collected the evidence", diagnosis: "Named the cause and wrote a fix", gate: "Ran the safety checks",
+  simulation: "Tried it in the sandbox", memory: "Looked up similar past incidents", postmortem: "Wrote the postmortem"};
+// Trust mode: a second model call diagnosed the same evidence without seeing the first answer.
+const SECOND = {agreed: ["healthy", "A blind second opinion agreed on the cause"], disagreed: ["broken", "A blind second opinion did not agree on the cause"], unavailable: ["muted", "The blind second opinion could not be completed"]};
+const SECOND_HELP = ["Blind second opinion", "Before applying a fix by itself, Devon asks the AI again with the same evidence but without showing the first answer. Unless both agree, a person decides."];
+const secondRow = (i) => { const [tone, words] = SECOND[i.second_opinion] || []; return tone ? check(tone, words, SECOND_HELP) : ""; };
+const stepText = (s) => s.kind === "tool" ? TOOL[s.name] || `Running ${s.name}` : s.kind === "action" ? `Cluster action: ${s.name}` : s.kind === "second_opinion" ? SECOND[s.name]?.[1] || "Asked for a blind second opinion" : STEP[s.kind] || sentence(`${s.kind} ${s.name}`);
 
-function stepText(s) {
-  if (!s) return "";
-  if (s.kind === "tool") return TOOL[s.name] || `Running ${s.name}`;
-  if (s.kind === "evidence") return "Evidence pack assembled";
-  if (s.kind === "diagnosis") return "Model diagnosed the incident";
-  if (s.kind === "memory") return `Memory: ${s.name}`;
-  if (s.kind === "second_opinion") return `Blind second opinion ${s.name}`;
-  if (s.kind === "gate") return "Validation gate ran";
-  if (s.kind === "action") return `Cluster action: ${s.name}`;
-  return `${s.kind} · ${s.name}`.replace(/_/g, " ");
+const help = (title, text) => ` data-help="${esc(title)}" data-text="${esc(text)}"`;
+const STATE_HELP = {
+  DETECTED: "Devon has just seen the problem and is about to look into it.", TRIAGED: "Devon is reading logs and recent changes to find what broke it.", INVESTIGATING: "Devon is reading logs and recent changes to find what broke it.",
+  FIX_PROPOSED: "Devon wrote a fix and it passed the safety checks.", AWAITING_APPROVAL: "The fix is ready. Nothing changes until a person approves it.", APPLYING: "The fix is approved and is being rolled out now.",
+  VERIFYING: "The fix is in place. Devon is watching that the service stays healthy.", ROLLED_BACK: "The fix did not help, so Devon is putting things back as they were.", RESOLVED: "The fix was applied and the service stayed healthy.",
+  ESCALATED: "Devon found no fix it is allowed to make, so a person has to solve it.", DROPPED: "This turned out not to be a real problem."};
+const LEVEL_HELP = {simple: "One small, well-understood change. Devon may apply this kind by itself if you let it.", moderate: "The change needs some judgement, so a person always approves it.", complex: "The change can affect more than one thing, or stored data. A person must review it."};
+const CHECK_HELP = {allowlist: "The fix only touches settings Devon is allowed to change.", render: "The changed files still build into a valid setup.", schema: "Every changed object has the right structure for Kubernetes.",
+  "dry-run": "Kubernetes was asked whether it would accept the change, without applying it.", policy: "The change follows the security rules, such as no extra privileges.", "blast radius": "Which parts of the system the fix touches and what restarts.",
+  simulation: "Devon copied the broken service to a separate sandbox, saw it fail the same way, applied the fix there and saw it recover."};
+const wasSkipped = (c) => c.skipped || /skipped$/.test(c.detail || "");
+const TICK = {healthy: "M4 10.5l4 4 8-9", broken: "M5 5l10 10M15 5L5 15", muted: "M5 10h10"};
+const check = (tone, html, h) => `<li class="${tone}"${h ? help(...h) : ""}><svg viewBox="0 0 20 20" role="img" aria-label="${{healthy: "Passed", broken: "Failed", muted: "Note"}[tone]}"><path d="${TICK[tone]}"/></svg><span>${html}</span></li>`;
+
+let data = null, health = null, detail = null;
+let sel = null, picked = false;          // picked: the person chose this incident, so don't move them off it
+const TABS = ["fix", "why", "evidence"];
+let tab = "fix", view = "incidents", hours = 24, stats = null, statsAt = 0, asTable = false;
+let rejecting = null, busy = false, note = null;
+const cache = {};
+let helped = null, pointer = null;         // the element the hover box explains, and where the pointer is
+
+// Only touch the DOM when something changed, so focus and typed text survive the 2 s refresh.
+function put(id, html) {
+  if (cache[id] === html) return false;
+  cache[id] = html;
+  const el = document.getElementById(id), focus = el.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  el.innerHTML = html;
+  if (focus) [...el.querySelectorAll("[data-key]")].find(e => e.dataset.key === focus)?.focus();
+  return true;
 }
 
-const ui = { open: new Set(), detail: {}, last: {}, seen: new Set(), booted: false };
-
-function causeOf(i) {
-  if (i.root_cause) return { text: i.root_cause, pending: false };
-  const note = (i.transitions.at(-1) || {}).note || "";
-  if (i.state === "DROPPED") return { text: note ? note[0].toUpperCase() + note.slice(1) + "." : "Dropped as noise.", pending: false };
-  if (i.state === "ESCALATED") return { text: note || "Escalated to a person.", pending: false };
-  return { text: "Devon is working out what changed…", pending: true };
-}
-
-function track(i) {
-  if (i.state === "DROPPED") return "";
-  const seen = new Set(i.transitions.map(t => t.to));
-  seen.add("DETECTED");
-  const failed = i.state === "ESCALATED" || i.state === "ROLLED_BACK";
-  let cur = STAGES.findIndex(([k]) => k === i.state);
-  if (cur < 0) cur = Math.max(0, ...STAGES.map(([k], n) => seen.has(k) ? n : 0));
-  return `<ol class="track" aria-label="Lifecycle">${STAGES.map(([k, label], n) => {
-    let c = n < cur ? "done" : n === cur ? "now" : "";
-    if (n === cur && failed) { c = "fail"; label = STATE_LABEL[i.state]; }
-    else if (n === cur && i.state === "RESOLVED") c = "win";
-    else if (n === cur && i.state === "AWAITING_APPROVAL") c = "now wait";
-    return `<li class="${c}"${n === cur ? ' aria-current="step"' : ""}>${esc(label)}</li>`;
-  }).join("")}</ol>`;
-}
-
-function facts(i) {
-  const f = [];
-  if (i.suspect_commit) f.push(`<div class="fact"><small>What changed</small><span><code>${esc(String(i.suspect_commit).slice(0, 7))}</code>${i.suspect_change ? ` ${esc(i.suspect_change)}` : ""}</span></div>`);
-  if (i.recalled?.length) f.push(`<div class="fact" title="Similar past incidents Devon's memory gave the model"><small>Remembered</small><span>🧠 ${i.recalled.slice(0, 3).map(n => `<a href="#incident-${Number(n)}">#${Number(n)}</a>`).join(", ")}</span></div>`);
-  if (i.complexity) f.push(`<div class="fact"><small>Complexity</small><span>${esc(i.complexity)}</span></div>`);
-  for (const [label, score] of [["Diagnosis confidence", i.confidence], ["Fix confidence", i.fix_confidence]]) {
-    if (score == null && !i.complexity) continue;
-    const v = Number.isFinite(score) ? Math.round(score * 1000) / 10 : null;
-    const meter = v == null ? "Unknown" : `<span class="meter ${score < i.trust_min_confidence ? "low" : ""}"><u style="--v:${v}%"></u>${v}%</span>`;
-    f.push(`<div class="fact" title="Model estimate. Both scores must meet the Trust threshold of ${esc(i.trust_min_confidence)}."><small>${label}</small>${meter}</div>`);
+const gone = new Set();                    // ids the agent doesn't know
+function choose(all) {
+  // A link can point at an incident that was cleared from the list or is too old for it: show it from its own record.
+  const cur = all.find(i => i.id === sel) || (detail?.id === sel ? detail : undefined);
+  if (picked && !cur && sel != null && !gone.has(sel)) return undefined;      // still loading
+  const active = all.find(i => i.state === "AWAITING_APPROVAL") || all.find(i => !CLOSED.includes(i.state));
+  // Leave a result on screen long enough to be seen before moving to the next open incident.
+  if (cur?.resolved && Date.now() / 1000 - cur.resolved < 20) return cur;
+  if (cur && (picked || !CLOSED.includes(cur.state) || !active)) {
+    // Something Devon is still working on gives way to something that needs a person.
+    if (picked || cur.state === "AWAITING_APPROVAL" || active?.state !== "AWAITING_APPROVAL" || note?.id === cur.id) return cur;
   }
-  if (i.second_opinion) f.push(`<div class="fact" title="Trust mode: a second model call diagnosed the same evidence without seeing the first answer."><small>Blind second opinion</small><span>${esc(i.second_opinion[0].toUpperCase() + i.second_opinion.slice(1))}</span></div>`);
-  if (i.fix_class && i.fix_class !== "none") f.push(`<div class="fact"><small>Fix type</small><span>${esc(i.fix_class)}</span></div>`);
-  if (i.fix_risk) f.push(`<div class="fact"><small>Risk</small><span>${esc(i.fix_risk)}</span></div>`);
-  if (i.detectors?.length) f.push(`<div class="fact"><small>Seen by</small><span>${esc(i.detectors.join(", "))}</span></div>`);
-  if (i.llm_calls) f.push(`<div class="fact"><small>Model</small><span>${plural(i.llm_calls, "call")} · ${(i.tokens || 0).toLocaleString()} tokens</span></div>`);
-  return `<div class="facts">${f.join("")}</div>`;
+  picked = false;
+  const next = active || all.find(i => i.state !== "DROPPED") || null;
+  if (next?.id !== sel) { sel = next?.id ?? null; tab = "fix"; detail = null; rejecting = null; }
+  return next;
 }
 
-function card(i, kind) {
-  const c = causeOf(i);
-  const quiet = kind === "done";
-  const auto = i.approver === "devon (trust)";
-  const pr = safeUrl(i.pr_url);
-  const awaiting = i.state === "AWAITING_APPROVAL";
-  const doingText = i.state === "APPLYING" ? "Waiting for ArgoCD to apply the fix" : i.state === "VERIFYING" ? "Watching the workload stay healthy"
-    : i.state === "ROLLED_BACK" ? "Reverting the fix" : LIVE.includes(i.state) && i.last_step ? stepText(i.last_step) : "";
-  const doing = doingText ? `<div class="doing">${esc(doingText)}…</div>` : "";
-  const ev = !quiet && i.evidence?.length ? `<ul class="evidence">${i.evidence.map(e => `<li>${esc(e)}</li>`).join("")}</ul>` : "";
-  const fix = i.fix_title ? `<div class="fix"><span><b>Fix</b>&ensp;${esc(i.fix_title)}</span><span class="sp"></span>
-      ${i.approver && !auto ? `<span style="color:var(--ink-2)">Approved by ${esc(i.approver)}</span>` : ""}
-      ${pr ? `<a href="${esc(pr)}" target="_blank" rel="noopener">View pull request ›</a>` : ""}</div>` : "";
-  const lastNote = (i.transitions.at(-1) || {}).note || "";
-  let why = i.state === "ESCALATED" && i.root_cause ? (i.escalate_reason || lastNote) : "";
-  if (why.startsWith(i.root_cause)) why = why.slice(i.root_cause.length).replace(/^\s*Needs a human:\s*/, "").trim();
-  const esc_reason = why && why !== i.root_cause ? `<div class="msg"><b style="color:var(--bad);font-weight:600">Escalated</b>&ensp;${esc(why.length > 220 ? why.slice(0, 220) + "…" : why)}</div>` : "";
-  const tone = STATE_TONE[i.state] ?? "live";
-  const reasons = [...new Set([i.complexity_reason, i.trust_reason].filter(Boolean))].map(esc).join(" ");
-  const decision = auto ? "Automatic decision" : i.trust_reason ? "Human review required" : "Why this level";
-  const trust = reasons || auto ? `<div class="note ${auto ? "ok" : "human"}"><b>${decision}</b>&ensp;${reasons || "Applied in Trust mode."}</div>` : "";
-  const steps = i.actions?.steps || [];
-  const results = Object.fromEntries((i.actions?.results || []).map(r => [`${r.kind}/${r.name}`, r.outcome]));
-  const acts = steps.length ? `<div class="acts"><b>Cluster actions</b>${steps.map(st => {
-      const out = results[`${st.kind}/${st.name}`];
-      return `<div class="act"><span class="pill ${out ? (out.startsWith("FAILED") ? "bad" : "ok") : ""}">${out ? (out.startsWith("FAILED") ? "Failed" : "Done") : "Planned"}</span>
-        <code>delete ${esc(st.kind)}/${esc(st.name)}</code><span class="why">${esc(st.reason || "")}</span></div>`; }).join("")}</div>` : "";
-  const actionOnly = steps.length && !i.pr_url;
-  const actions = awaiting ? `<div class="actions">
-      <button class="btn primary" data-act="approve" data-id="${i.id}">${actionOnly ? "Approve and run" : "Approve and merge"}</button>
-      <input class="reason" id="reason-${i.id}" placeholder="Reason, if rejecting" aria-label="Reason for rejecting incident ${i.id}">
-      <button class="btn danger" data-act="reject" data-id="${i.id}">Reject</button>
-      <button class="btn ghost" data-act="explain" data-id="${i.id}" title="Asks the model once">Explain</button></div>` : "";
-  return `<article class="card ${awaiting ? "need" : ""} ${quiet ? "quiet" : ""}" id="incident-${i.id}">
-    <div class="card-top"><span class="wl">${esc(i.workload)}</span><span>${esc(i.namespace)} · #${i.id}</span>
-      <span class="pill ${tone}">${esc(STATE_LABEL[i.state] || i.state)}</span><span class="top-sp"></span>
-      ${i.state === "RESOLVED" || i.state === "ESCALATED" ? `<button class="clear-x" data-act="clear" data-id="${i.id}" aria-label="Clear incident ${i.id}" title="Clear this card">Clear</button>` : ""}
-      <span class="dur" data-c="${i.created}" data-r="${i.resolved ?? ""}" title="${i.resolved ? "Time to resolve" : "Open for"}"></span></div>
-    <p class="rc-label">${c.pending ? "Root cause" : i.root_cause ? "Root cause" : "Outcome"}</p>
-    <h3 class="cause ${c.pending ? "pending" : ""}">${esc(c.text)}</h3>
-    ${doing}${esc_reason}
-    ${quiet && !i.root_cause ? "" : facts(i)}
-    ${ev}${trust}${fix}${acts}${actions}
-    <div class="msg" id="msg-${i.id}">${esc(ui.last[i.id] || "")}</div>
-    ${track(i)}
-    <details class="bts" data-id="${i.id}" ${ui.open.has(i.id) ? "open" : ""}><summary>Behind the scenes</summary>
-      <div id="bts-${i.id}">${ui.detail[i.id] || '<p class="empty-note">Loading…</p>'}</div></details>
-  </article>`;
+function select(id) {
+  sel = id; picked = true; detail = null; rejecting = null; note = null;
+  tab = "fix"; view = "incidents"; showView();
+  history[location.hash === "#ask" || location.hash === "#overview" ? "pushState" : "replaceState"](null, "", `#incident-${id}`);   // Back returns to the answer
+  render(); loadDetail();
+}
+
+function clock(i) { return `<time class="dur" data-c="${i.created}" data-r="${i.resolved ?? ""}"></time>`; }
+
+function queueHtml(all, cur) {
+  const groups = [["Needs you", i => i.state === "AWAITING_APPROVAL"], ["Devon is on it", i => i.state !== "AWAITING_APPROVAL" && !CLOSED.includes(i.state)],
+    ["Closed", i => i.state === "RESOLVED" || i.state === "ESCALATED"]];
+  return groups.map(([name, test]) => {
+    const items = all.filter(test);
+    return items.length ? `<h2>${name}</h2><ul>${items.map(i => {
+      const [words, tone] = stateOf(i);
+      return `<li><button class="q ${tone}" data-pick="${i.id}" data-key="q${i.id}"${help(`${i.workload}: ${words.toLowerCase()}`, `${STATE_HELP[i.state] || ""} The time is ${i.resolved ? "how long it took" : "how long it has been open"}.`)} aria-current="${i.id === cur?.id}"><i aria-hidden="true"></i><b>${esc(i.workload)}</b>${clock(i)}<span>${esc(words)}</span></button></li>`;
+    }).join("")}</ul>` : "";
+  }).join("") || "<h2>No incidents yet</h2>";
+}
+
+function headHtml(i) {
+  const [words, tone] = stateOf(i), last = i.transitions.at(-1)?.note || "";
+  const text = i.root_cause || (CLOSED.includes(i.state) ? sentence(last) || i.title : i.title);
+  return `<div class="where"><strong${help("Service", `${i.workload} is the part of the system that broke. ${i.namespace} is the area (namespace) it runs in.`)}>${esc(i.workload)}</strong><span>in ${esc(i.namespace)}</span><span class="state ${tone}"${help(words, STATE_HELP[i.state] || "")}>${esc(words)}</span>${clock(i)}
+    ${i.state === "RESOLVED" || i.state === "ESCALATED" ? `<button class="link" data-act="clear" data-key="clear1" data-help="Clear" data-text="Hides this incident from the list. Nothing is deleted.">Clear</button>` : ""}</div>
+    <h1 class="cause ${text.length > 130 ? "long" : ""}"${i.root_cause ? help("The cause, as Devon found it", text.length > 130 ? text : "Devon worked this out from the evidence. Open Evidence to see the facts behind it.") : ""}>${esc(text)}</h1>`;
+}
+
+/* The lifecycle as a git graph: a commit breaks main, Devon branches off, and the merge makes main healthy again. */
+const STATIONS = ["Detect", "Investigate", "Check fix", "Approve", "Apply", "Verify"];
+const STATION_HELP = ["Devon notices that something is broken.", "Devon reads logs and recent changes to find the cause.", "Devon writes a fix and runs the safety checks on it.", "A person decides whether to apply the fix.",
+  "The approved fix is rolled out to the live system.", "Devon watches that the service stays healthy. If it doesn't, the fix is undone."];
+const AT = {DETECTED: 0, TRIAGED: 1, INVESTIGATING: 1, FIX_PROPOSED: 2, AWAITING_APPROVAL: 3, APPLYING: 4, VERIFYING: 5, ROLLED_BACK: 5};
+function graphHtml(i, W) {
+  const small = W < 620, top = 34, low = 92, x0 = small ? 26 : 90, x1 = W - (small ? 26 : 90), bend = small ? 22 : 56;
+  const line = (cls, d) => `<path class="${cls}" d="${d}"/>`;
+  if (!i) return `<svg viewBox="0 0 ${W} 150" role="img" aria-label="Everything is healthy">${line("healthy", `M4 ${top}H${W - 4}`)}</svg>`;
+  const fixed = i.state === "RESOLVED", stuck = i.state === "ESCALATED" || i.state === "DROPPED";
+  const auto = i.approver === "devon (trust)", tone = stateOf(i)[1];
+  const reached = {};
+  for (const t of i.transitions) if (t.to in AT) reached[AT[t.to]] = t.ts;
+  const seen = i.transitions.filter(t => t.to in AT);
+  const now = fixed ? 6 : AT[i.state] ?? AT[seen.at(-1)?.to] ?? 0;
+  if (i.state === "ESCALATED") reached[now] = i.resolved ?? reached[now];   // label the handover, not the step it stopped in
+  const a = x0 + bend, b = x1 - bend, X = (n) => a + (b - a) * n / 5;
+  const nowX = fixed ? x1 : X(now);
+  const down = `M${x0} ${top}C${x0} ${low - 14} ${x0 + bend * .35} ${low} ${a} ${low}`, up = `M${b} ${low}C${x1 - bend * .35} ${low} ${x1} ${low - 14} ${x1} ${top}`;
+  // Wide invisible strokes, so the lines are easy to hit.
+  const zone = (d, title, text) => `<path class="hit" d="${d}"${help(title, text)}/>`;
+  let s = zone(`M4 ${top}H${x0}`, "Healthy", "The live system before the change that broke it.")
+    + zone(`M${x0} ${top}H${fixed || i.state === "ESCALATED" ? x1 : nowX}`, "Broken", fixed ? `The live system was broken for ${dur(i.duration)}.` : "The live system is broken from this commit on.")
+    + (fixed ? zone(`M${x1} ${top}H${W - 4}`, "Healthy again", "The fix is live and the service stays healthy.") : i.state === "ESCALATED" ? "" : zone(`M${nowX} ${top}H${W - 4}`, "Not there yet", "The line turns green here once the fix is live and works."))
+    + zone(down, "Devon starts working", "Devon works on a separate copy of the settings, so the live system is not touched yet.")
+    + line("healthy", `M4 ${top}H${x0}`);
+  if (fixed) s += line("broken", `M${x0} ${top}H${x1}`) + line("healthy", `M${x1} ${top}H${W - 4}`);
+  else if (stuck && i.state === "ESCALATED") s += line("broken", `M${x0} ${top}H${W - 4}`);
+  else s += line("future", `M${nowX} ${top}H${W - 4}`) + line("broken", `M${x0} ${top}H${nowX}`);
+  if (!fixed && !stuck) s += line("future", `M${nowX} ${low}H${b}`) + line("future", up);
+  s += line("devon", down) + line("devon", `M${a} ${low}H${fixed ? b : nowX}`);
+  if (fixed) s += `<path class="devon merge" pathLength="1" d="${up}"/>`;
+  STATIONS.forEach((label, n) => {
+    const x = X(n), cur = n === now && !fixed, done = n < now, skipped = done && !(n in reached);
+    if (stuck && n > now) return;
+    if (n === 3 && auto) label = "Auto-approved";
+    const when = n in reached ? `${n ? `Reached ${dur(reached[n] - i.created)} after the problem started. ` : ""}` : "";
+    s += `<g${help(cur && i.state === "ESCALATED" ? "Handed over" : label, `${cur ? "Now. " : done ? "Done. " : "Not reached yet. "}${cur || done ? when : ""}${n === 3 && auto ? "Devon applied this simple fix without asking a person." : cur && i.state === "ESCALATED" ? STATE_HELP.ESCALATED : STATION_HELP[n]}`)}><rect class="hit" stroke="none" x="${x - 42}" y="${low - 22}" width="84" height="78"/>`;
+    if (cur && !stuck && tone !== "broken") s += `<circle class="beat ${tone}" cx="${x}" cy="${low}" r="20"/>`;
+    s += done || cur ? `<circle class="${cur ? tone : "devon"}" cx="${x}" cy="${low}" r="${cur ? 11 : 8}"/>` : `<circle class="open" cx="${x}" cy="${low}" r="7"/>`;
+    if (!small || cur) {
+      const anchor = !small ? "middle" : n < 2 ? "start" : n > 3 ? "end" : "middle";
+      const words = cur && i.state === "ROLLED_BACK" ? "Undo" : cur && i.state === "ESCALATED" ? "Handed over" : label;
+      s += `<text class="${cur ? `c ${tone}` : done ? "on" : ""}" x="${x}" y="${low + 32}" text-anchor="${anchor}">${esc(words)}</text>`;
+      if (n in reached && (done || cur) && !skipped) s += `<text class="t" x="${x}" y="${low + 51}" text-anchor="${anchor}">${n ? `after ${dur(reached[n] - i.created)}` : "at once"}</text>`;
+    }
+    s += "</g>";
+  });
+  const sha = i.suspect_commit ? String(i.suspect_commit).slice(0, 7) : "", who = i.suspect_author;
+  s += `<g${help(sha ? `Commit ${sha}` : "Something broke", sha ? `The change that caused this problem${i.suspect_change ? `: ${i.suspect_change}` : ""}. ${who ? `Made by ${who.name}, ${stamp(who.ts)}.` : "Git does not say who made it."}` : "Devon has not yet found the change that caused this.")}><rect class="hit" stroke="none" x="${small ? 0 : x0 - 14}" y="0" width="${small ? 180 : 190}" height="${top + 12}"/><circle class="broken" cx="${x0}" cy="${top}" r="10"/><text class="c broken" x="${small ? 4 : x0 - 10}" y="14">${sha ? `Commit ${esc(sha)}${who && !small ? ` by ${esc(who.name.length > 28 ? `${who.name.slice(0, 27)}…` : who.name)}` : ""} broke it` : "Something broke"}</text></g>`;
+  if (fixed) s += `<g${help("Healthy again", `The fix went live and worked. From problem to fix: ${dur(i.duration)}.`)}><rect class="hit" stroke="none" x="${x1 - 60}" y="0" width="${W - x1 + 60}" height="${top + 12}"/><circle class="healthy" cx="${x1}" cy="${top}" r="10"/><text class="c healthy" x="${W - 4}" y="14" text-anchor="end">Healthy after ${dur(i.duration)}</text></g>`;
+  const label = `${sha ? `Commit ${sha}${who ? ` by ${who.name}` : ""} broke it. ` : ""}${stateOf(i)[0]}. Step ${Math.min(now + 1, 6)} of 6: ${STATIONS[Math.min(now, 5)]}.`;
+  return `<svg viewBox="0 0 ${W} 150" role="img" aria-label="${esc(label)}">${s}</svg>`;
 }
 
 function diffHtml(d) {
-  return esc(d).replace(/\n$/, "").split("\n").map(l => `<span class="${l.startsWith("+++") || l.startsWith("---") || l.startsWith("@@") ? "h"
-    : l.startsWith("+") ? "a" : l.startsWith("-") ? "d" : "c"}">${l || " "}</span>`).join("");
+  // The file name once, then the lines; git's own headers add nothing for the reader.
+  const lines = d.replace(/\n$/, "").split("\n").filter(l => !/^(---|diff |index )/.test(l));
+  return lines.map(l => l.startsWith("+++") ? `<span class="h">${esc(l.slice(4).replace(/^b\//, ""))}</span>` : l.startsWith("@@") ? ""
+    : `<span class="${l[0] === "+" ? "a" : l[0] === "-" ? "d" : ""}">${esc(l) || " "}</span>`).join("");
 }
 
-async function loadDetail(id) {
-  try {
-    const d = await (await fetch(`/api/incidents/${id}`)).json();
-    const t0 = d.created;
-    const steps = [...d.transitions.map(t => ({ts: t.ts, html: `<span class="what">${esc(STATE_LABEL[t.to] || t.to)}</span>${t.note ? `<span class="det">${esc(t.note)}</span>` : ""}`})),
-      ...d.steps.map(s => ({ts: s.ts, html: `<span class="what ${s.kind === "diagnosis" ? "llm" : ""}">${esc(stepText(s))}</span><span class="det">${esc((s.detail || "").split("\n")[0].slice(0, 180))}</span>`}))]
-      .sort((a, b) => a.ts - b.ts)
-      .map(s => `<li><time>+${dur(Math.max(0, s.ts - t0))}</time><div>${s.html}</div></li>`).join("");
-    const checks = (d.gate?.checks || []).map(c => `<span class="pill ${c.ok ? "ok" : "bad"}" title="${esc(c.detail)}">${c.ok ? "✓" : "✕"} ${esc(c.name)}</span>`).join("");
-    const ev = (d.diagnosis?.evidence || []).map(e => `<li>${esc(e)}</li>`).join("");
-    ui.detail[id] = `<div class="bts-grid">
-      <div><h4>Timeline</h4><ol class="steps">${steps || "<li>No steps yet.</li>"}</ol></div>
-      <div>
-        ${checks ? `<h4>Validation gate</h4><div class="checks">${checks}</div>` : ""}
-        ${d.gate?.blast_radius?.length ? `<h4>Blast radius</h4><p class="msg" style="margin:0 0 18px">${esc(d.gate.blast_radius.join("; "))}</p>` : ""}
-        ${d.gate?.diff ? `<h4>Proposed change</h4><pre>${diffHtml(d.gate.diff)}</pre>` : ""}
-        ${ev ? `<h4>All evidence</h4><ul class="evidence" style="margin:0 0 18px">${ev}</ul>` : ""}
-        <h4>Signals</h4><pre class="sig">${esc(d.signals.map(s => `[${s.source}] ${s.summary}`).join("\n")) || "none"}</pre>
-      </div></div>`;
-    const el = document.getElementById(`bts-${id}`);
-    if (el) el.innerHTML = ui.detail[id];
-  } catch { /* the next refresh retries */ }
+function actionsHtml(i) {
+  const steps = i.actions?.steps || [], out = Object.fromEntries((i.actions?.results || []).map(r => [`${r.kind}/${r.name}`, r.outcome]));
+  if (!steps.length) return "";
+  return `<div class="block"><h2>In the cluster</h2><ul class="checks">${steps.map(s => {
+    const r = out[`${s.kind}/${s.name}`], bad = r?.startsWith("FAILED");
+    return check(r ? (bad ? "broken" : "healthy") : "muted", `${r ? (bad ? "Failed to delete" : "Deleted") : "Will delete"} <code>${esc(s.kind)}/${esc(s.name)}</code>${s.reason ? `<br>${esc(s.reason)}` : ""}`);
+  }).join("")}</ul></div>`;
 }
 
-async function act(id, what) {
-  if (what === "clear") {
-    document.getElementById(`incident-${id}`)?.remove();
-    await post(`/api/incidents/${id}/clear`);
-    prev = {}; return refresh();
+function leftHtml(i) {
+  const g = detail?.gate, pr = safeUrl(i.pr_url);
+  let h = "";
+  if (i.fix_title) h += `<div class="block"><div class="title"><h2${help("The proposed change", "Red lines are removed and green lines are added. Everything else stays as it is.")}>${esc(i.fix_title)}</h2>${pr ? `<a href="${esc(pr)}" target="_blank" rel="noopener"${help("Pull request", "The full change on GitHub, where it is recorded and can be reviewed or undone.")}>Open the pull request</a>` : ""}</div>
+    ${g?.diff ? `<pre class="diff" tabindex="0" aria-label="Proposed change">${diffHtml(g.diff)}</pre>` : ""}</div>`;
+  h += actionsHtml(i);
+  if (!h && i.evidence?.length) h = `<h2>What Devon saw</h2><ul class="plain prose">${i.evidence.map(e => `<li>${esc(e)}</li>`).join("")}</ul>`;
+  return h;
+}
+
+function proofHtml(i) {
+  const g = detail?.gate, rows = [];
+  if (!g?.checks?.length) return "";
+  const sim = g.checks.find(c => c.name === "simulation"), ran = g.checks.filter(c => c !== sim), bad = ran.filter(c => !c.ok), left = ran.filter(c => c.ok && wasSkipped(c)).length, rest = ran.length - left;
+  if (sim?.reproduced && sim.fixed) rows.push(check("healthy", "This fix worked in a sandbox copy", ["Sandbox test", CHECK_HELP.simulation]));
+  else if (sim?.skipped) rows.push(check("muted", "Not tried in a sandbox", ["Sandbox test", `The fix was not tried on a copy first. ${sentence(sim.detail)}`]));
+  else if (sim) rows.push(check("broken", `Sandbox: ${esc(sim.detail)}`, ["Sandbox test", "Devon tried the fix on a copy of the service first, and it did not pass."]));
+  if (ran.length) rows.push(bad.length ? check("broken", `Failed: ${esc(bad.map(c => c.name).join(", "))}`, ["Safety checks", "A fix that fails a check is never offered for approval."]) : check("healthy", left ? `Passed ${rest} safety checks, ${left} skipped` : `Passed all ${rest} safety checks`, ["Safety checks", `Automatic tests every fix must pass before you see it: ${ran.map(c => c.name).join(", ")}. Open Evidence for each one.`]));
+  if (i.fix_risk || i.complexity) rows.push(check(i.fix_risk === "low" && i.complexity === "simple" ? "healthy" : "muted",
+    [i.fix_risk && `${sentence(esc(i.fix_risk))} risk`, i.complexity && (LEVEL[i.complexity] || esc(i.complexity)).replace(/^(L\d) /, "level $1, ")].filter(Boolean).join(", "), ["Risk and level", LEVEL_HELP[i.complexity] || "How much could go wrong if this fix is wrong."]));
+  if (i.second_opinion) rows.push(secondRow(i));
+  const past = (detail.memory?.lessons || []).filter(l => l.outcome === "resolved").length;
+  if (past) rows.push(check("healthy", `Devon fixed ${plural(past, "similar problem")} before`, ["Past experience", "Devon looked at these before choosing this fix. Open Why to see them."]));
+  if (g.blast_radius?.length) rows.push(check("muted", `Affects ${esc(g.blast_radius.join("; "))}`, ["What this touches", "The only parts of the system this fix changes, and what restarts because of it."]));
+  return `<ul class="checks">${rows.join("")}</ul>`;
+}
+
+function panelHtml(i) {
+  const why = [...new Set([i.trust_reason, i.complexity_reason].filter(Boolean))].map(t => esc(sentence(t).replace(/[^.!?]$/, "$&."))).join(" ");
+  const proof = proofHtml(i), last = i.transitions.at(-1)?.note || "";
+  if (i.state === "AWAITING_APPROVAL") {
+    const actionOnly = i.actions?.steps?.length && !i.pr_url, off = busy ? "disabled" : "";
+    const form = rejecting === i.id ? `<form id="reject-form"><label class="field">What should Devon do differently?
+        <input id="reason" data-key="reason" maxlength="500" autocomplete="off" aria-describedby="reason-err"></label><p class="err" id="reason-err" role="alert"></p>
+        <div class="btns"><button class="btn primary" data-key="send" ${off}>Reject and try again</button><button type="button" class="btn" data-act="cancel" data-key="cancel">Cancel</button></div></form>`
+      : `<div class="btns"><button class="btn primary big" data-act="approve" data-key="approve"${help(actionOnly ? "Approve and run" : "Approve and merge", "Applies this fix to the live system. Devon then checks that it worked, and undoes it if it didn't.")} ${off}>${actionOnly ? "Approve and run" : "Approve and merge"}</button>
+        <button class="btn" data-act="reject" data-key="reject"${help("Reject", "Nothing is applied. You say why, and Devon looks for another fix.")} ${off}>Reject</button><button class="btn" data-act="explain" data-key="explain" ${off} data-help="Explain" data-text="Devon explains this problem and its fix in plain words. It changes nothing.">Explain</button></div>`;
+    return `<section class="panel ask"><h2>Apply this fix?</h2>${rejecting === i.id ? "" : proof}${rejecting !== i.id && i.mode === "trust" && why ? `<p class="after">Why Devon is asking: ${why}</p>` : ""}${form}</section>`;
   }
-  const body = { who: "web" };
-  if (what === "reject") {
-    const r = document.getElementById(`reason-${id}`);
-    if (!r.value.trim()) { r.focus(); r.placeholder = "Add a reason to reject"; return; }
-    body.reason = r.value.trim();
+  if (i.state === "ESCALATED") {
+    let r = i.escalate_reason || last;
+    if (i.root_cause && r.startsWith(i.root_cause)) r = r.slice(i.root_cause.length).replace(/^\s*Needs a human:\s*/, "").trim();
+    return `<section class="panel bad"><h2>Devon handed this to an engineer</h2><p>${esc(r || "Devon could not find a fix it is allowed to make.")}</p></section>`;
   }
-  document.querySelectorAll(`#incident-${id} .btn`).forEach(b => b.disabled = true);
-  ui.last[id] = what === "explain" ? "Asking the model…" : "Sending…";
-  document.getElementById(`msg-${id}`).textContent = ui.last[id];
+  if (i.state === "RESOLVED") {
+    const by = i.approver === "devon (trust)" ? "Devon applied this simple fix by itself." : i.approver ? `Approved by ${esc(i.approver === "web" ? "someone on this page" : i.approver)}.` : "";
+    return `<section class="panel good"><h2>Fixed in ${dur(i.duration)}</h2>${by ? `<p>${by}</p>` : ""}${proof ? `<div class="after">${proof}</div>` : ""}</section>`;
+  }
+  if (i.state === "DROPPED") return "";
+  const doing = {APPLYING: "Waiting for ArgoCD to roll out the fix", VERIFYING: "Watching that it stays healthy. If it doesn't, Devon undoes the fix.", ROLLED_BACK: "The fix didn't help, so Devon is undoing it."}[i.state]
+    || (i.last_step ? stepText(i.last_step) : "Looking at what changed");
+  return `<section class="panel"><h2>${esc(stateOf(i)[0])}</h2><p>${esc(doing)}</p>${proof ? `<div class="after">${proof}</div>` : ""}${why && i.approver === "devon (trust)" ? `<p class="after">${why}</p>` : ""}</section>`;
+}
+
+const LESSON = {resolved: ["Fixed", "healthy"], escalated: ["Handed to an engineer", "broken"], rolled_back: ["Fix undone", "broken"]};
+// Why Devon chose this: its own reason, given together with the fix, next to the past incidents and rules it was shown.
+function whyHtml(d) {
+  const m = d.memory, past = m?.lessons || [], rules = m?.rules || [], f = d.fix || {};
+  const no = d.transitions.filter(t => t.to === "INVESTIGATING" && /^rejected by /.test(t.note || "")).map(t => check("broken", `Not chosen: an earlier fix was ${esc(t.note)}`));
+  const reason = f.why || f.summary || (d.state === "ESCALATED" ? d.escalate_reason : "") || (d.fix_title ? "Devon gave no separate reason for this fix." : "Devon has not chosen a fix yet.");
+  const facts = [...no, d.suspect_commit && check("muted", `Traced to commit <code>${esc(String(d.suspect_commit).slice(0, 7))}</code>${d.suspect_author ? ` by ${esc(d.suspect_author.name)}` : ""}${d.suspect_change ? `: ${esc(d.suspect_change)}` : ""}`),
+    d.confidence != null && check("muted", `${pct(d.confidence)} sure of the cause${d.fix_confidence != null ? `, ${pct(d.fix_confidence)} sure of the fix` : ""}`, ["How sure Devon is", `The AI model's own estimate, not a guarantee. Below ${pct(d.trust_min_confidence)}, Devon always asks a person.`]),
+    secondRow(d), d.complexity_reason && check("muted", esc(d.complexity_reason), [LEVEL[d.complexity] || "Level", LEVEL_HELP[d.complexity] || ""]), d.trust_reason && check("muted", `Needs approval: ${esc(d.trust_reason)}`)].filter(Boolean);
+  const good = past.filter(l => l.outcome === "resolved").length;
+  const lead = !past.length ? "Nothing similar has happened before, so Devon chose from the evidence alone." : `Before choosing, Devon looked at ${plural(past.length, "similar past problem")}. ${good === past.length ? (good === 1 ? "It was fixed." : "All were fixed.") : `${good} of ${past.length} ${good === 1 ? "was" : "were"} fixed.`}`;
+  return `<div tabindex="0" role="region" aria-label="Why this fix"><h2>${d.fix_title ? "Why this fix" : "Why no fix yet"}</h2><p class="lead">${esc(reason)}</p><ul class="checks">${facts.join("")}</ul></div>
+    <div tabindex="0" role="region" aria-label="What happened before"><h2>What happened before</h2><p>${lead}</p><ul>${past.map(l => { const [words, tone] = LESSON[l.outcome] || [l.outcome, "muted"];
+      return `<li><button class="q ${tone}" data-pick="${l.incident_id}" data-key="l${l.incident_id}"><i aria-hidden="true"></i><b>${esc(l.workload)} #${l.incident_id}</b><time>${new Date(l.ts * 1000).toLocaleDateString("en-GB", {day: "numeric", month: "short"})}</time><span>${esc(words)}${l.worked ? `: ${esc(l.worked)}` : ""}</span>${l.failed.slice(0, 2).map(x => `<span>Did not work: ${esc(x)}</span>`).join("")}</button></li>`; }).join("")}</ul></div>
+    <div tabindex="0" role="region" aria-label="Team rules"><h2${help("Team rules", "Standing instructions from your team. Devon reads them before every fix.")}>Team rules it was given</h2>${rules.length ? `<ul class="plain">${rules.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : "<p>No team rules yet.</p>"}<p class="dim">Rejecting a fix with a reason adds a rule. In Telegram, approvers add one with /remember.</p></div>`;
+}
+
+function evidenceHtml(d) {
+  const steps = [...d.transitions.map(t => ({ts: t.ts, t: (STATE[t.to] || [t.to])[0], n: t.note})), ...d.steps.map(s => ({ts: s.ts, t: stepText(s), n: s.kind === "second_opinion" ? "" : (s.detail || "").split("\n")[0].slice(0, 180)}))]
+    .sort((a, b) => a.ts - b.ts).map(s => `<li><time>${dur(Math.max(0, s.ts - d.created))}</time><div>${esc(s.t)}${s.n ? `<small>${esc(s.n)}</small>` : ""}</div></li>`).join("");
+  const f = [["Incident", `#${d.id}`], ["What changed", d.suspect_change], ["Changed by", d.suspect_author && `${d.suspect_author.name}, ${stamp(d.suspect_author.ts)}`], ["Sure of the cause", d.confidence != null && pct(d.confidence)], ["Sure of the fix", d.fix_confidence != null && pct(d.fix_confidence)],
+    ["Needed to skip approval", d.fix_title && pct(d.trust_min_confidence)], ["Complexity", d.complexity && `${LEVEL[d.complexity] || d.complexity}. ${d.complexity_reason || ""}`], ["Second opinion", d.second_opinion && sentence(d.second_opinion)], ["Trust decision", d.trust_reason],
+    ["Fix type", d.fix_class !== "none" && d.fix_class], ["Noticed by", d.detectors?.join(", ")], ["Model use", d.llm_calls && `${plural(d.llm_calls, "call")}, ${(d.tokens || 0).toLocaleString()} tokens`]].filter(([, v]) => v);
+  const checks = (d.gate?.checks || []).map(c => check(c.ok && wasSkipped(c) ? "muted" : c.ok ? "healthy" : "broken", `${esc(sentence(c.name))}${c.detail && c.detail !== "ok" ? `: ${esc(c.detail)}` : ""}`, [sentence(c.name), CHECK_HELP[c.name] || "One of the checks every fix must pass."])).join("");
+  const seen = (d.diagnosis?.evidence || []).map(e => `<li>${esc(e)}</li>`).join(""), cause = d.root_cause || "";
+  return `<div tabindex="0" role="region" aria-label="What Devon saw">${cause.length > 130 ? `<h2>Cause</h2><p>${esc(cause)}</p>` : ""}<h2>What Devon saw</h2><ul class="plain">${seen || "<li>Still collecting evidence.</li>"}</ul>
+      <h2>First signs</h2><ul class="plain">${d.signals.slice(0, 8).map(s => `<li>${esc(s.source)}: ${esc(s.summary)}</li>`).join("") || "<li>None</li>"}</ul></div>
+    <div tabindex="0" role="region" aria-label="Timeline"><h2>Timeline</h2><ol class="steps">${steps}</ol></div>
+    <div tabindex="0" role="region" aria-label="Checks and details">${checks ? `<h2>Safety checks</h2><ul class="checks">${checks}</ul>` : ""}<h2>Details</h2><dl class="facts">${f.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl></div>`;
+}
+
+let drawn = {};
+function drawGraph(i) {
+  const el = $("#graph"), W = Math.round(el.clientWidth);
+  if (!W) return;
+  // The merge is drawn once, when the person is watching the incident turn healthy.
+  if (put("graph", graphHtml(i, W))) el.classList.toggle("merging", !!i && drawn.id === i.id && drawn.state !== "RESOLVED" && i.state === "RESOLVED");
+  drawn = {id: i?.id, state: i?.state};
+}
+
+function render() {
+  if (!data) return;
+  const all = data.incidents, i = choose(all);
+  const need = all.filter(x => x.state === "AWAITING_APPROVAL").length, live = all.filter(x => !CLOSED.includes(x.state)).length - need;
+  const latest = {};
+  for (const x of all) if (x.state !== "DROPPED") latest[`${x.namespace}/${x.workload}`] ??= x;   // newest first
+  const handed = Object.values(latest).filter(x => x.state === "ESCALATED").length;
+  document.title = need ? `(${need}) Devon` : "Devon";
+  setStatus(...(need ? ["need", `${plural(need, "fix").replace("fixs", "fixes")} waiting for you`] : live ? ["live", `Working on ${plural(live, "problem")}`]
+    : handed ? ["down", `${plural(handed, "problem")} handed to an engineer`] : ["ok", "No open problems"]));
+  $("#to-incidents").textContent = need ? `Incidents (${need})` : "Incidents";
+  put("queue", queueHtml(all, i));
+  $("#clear").hidden = !all.some(x => CLOSED.includes(x.state));
+  const cleared = data.stats.cleared || 0;
+  $("#restore").hidden = !cleared; $("#restore").textContent = `Show ${cleared} cleared`;
+  if (i === undefined) return tick();
+  if (note && (!i || note.id !== i.id || note.state !== i.state)) note = null;
+  if (i) {
+    put("head", headHtml(i)); drawGraph(i); put("left", leftHtml(i)); put("panel", panelHtml(i));
+  } else {
+    const ns = (health?.namespaces || []).join(" and ");
+    put("head", `<h1 class="cause">Everything is healthy</h1><p class="prose after">Devon is watching ${esc(ns || "the cluster")}. When something breaks, it shows up here with the commit that caused it and a fix to approve.</p>`);
+    drawGraph(null); put("left", ""); put("panel", "");
+  }
+  $("#body").classList.toggle("single", !$("#left").innerHTML.trim());
+  $("#msg").textContent = note?.text || "";
+  if (!i) tab = "fix";
+  $("#tabs").hidden = !i;
+  document.querySelectorAll("[data-tab]").forEach(b => { const on = b.dataset.tab === tab; b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; });
+  for (const t of TABS) $(`#p-${t}`).hidden = t !== tab;
+  if (i && tab !== "fix") put(`p-${tab}`, !detail ? "<p>Loading…</p>" : tab === "why" ? whyHtml(detail) : evidenceHtml(detail));
+  tick();
+}
+
+/* ---------- overview ---------- */
+const PERIOD = {1: "the last hour", 24: "the last 24 hours", 168: "the last 7 days", 720: "the last 30 days"};
+const OUT = [["fixed", "fixed"], ["open", "still open"], ["handed", "handed to an engineer"]];
+const CAUSE = {resources: "Memory or CPU settings", image: "Wrong image version", config: "App configuration", probe: "Health check settings", selector: "Service routing",
+  replicas: "Number of copies", networkpolicy: "Network rules", pvc_size: "Storage size", action: "Stuck pod or job", none: "Outside Devon's control", undiagnosed: "Cause not known yet"};
+
+function showView() {
+  const inc = view === "incidents";
+  $("#incident").hidden = $("#side").hidden = !inc; $("#view-overview").hidden = view !== "overview"; $("#view-ask").hidden = view !== "ask";
+  $("#shell").classList.toggle("wide", !inc);
+  for (const [id, on] of [["#to-incidents", inc], ["#to-overview", view === "overview"], ["#to-ask", view === "ask"]]) on ? $(id).setAttribute("aria-current", "page") : $(id).removeAttribute("aria-current");
+}
+async function loadOverview() {
+  const h = hours;
   try {
-    const r = await authFetch(`/api/incidents/${id}/${what}`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-    const j = await r.json();
-    ui.last[id] = r.status === 401 ? "Not allowed: wrong or missing API token." : (j.message || "");
-  } catch { ui.last[id] = "Couldn't reach Devon."; }
-  prev = {}; await refresh();
+    const r = await fetch(`${BASE}/api/overview?hours=${h}`);
+    if (!r.ok || h !== hours) return;
+    stats = await r.json(); statsAt = Date.now(); renderOverview();
+  } catch { /* the offline banner already says so */ }
+}
+function buckets(o) {
+  // Bars start on clean local times: every 5 minutes, every hour, or every day.
+  const d = new Date(), start = new Date(Date.now() - o.hours * 3600e3), out = [];
+  const step = o.hours === 1 ? "min" : o.hours === 24 ? "hour" : "day";
+  if (step === "min") start.setMinutes(Math.floor(start.getMinutes() / 5) * 5, 0, 0); else if (step === "hour") start.setMinutes(0, 0, 0); else start.setHours(0, 0, 0, 0);
+  for (let t = start; t <= d;) {
+    const n = new Date(t);
+    if (step === "min") n.setMinutes(n.getMinutes() + 5); else if (step === "hour") n.setHours(n.getHours() + 1); else n.setDate(n.getDate() + 1);
+    out.push({from: t, to: n, fixed: 0, open: 0, handed: 0,
+      label: step === "day" ? t.toLocaleDateString("en-GB", {day: "numeric", month: "short"}) : t.toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"})});
+    t = n;
+  }
+  for (const i of o.items) { const b = out.find(b => i.created * 1000 >= b.from && i.created * 1000 < b.to); if (b) b[i.outcome]++; }
+  return out;
+}
+function plotSvg(bs, W, H) {
+  const max = Math.max(...bs.map(b => b.fixed + b.open + b.handed), 1), step = Math.max(1, Math.ceil(max / 4)), topV = Math.ceil(max / step) * step;
+  const L = 28, B = H - 26, T = 10, slot = (W - L) / bs.length, w = Math.min(24, slot * .7), y = (v) => B - (B - T) * v / topV, every = Math.ceil(bs.length / Math.max(2, Math.floor((W - L) / 84)));
+  let s = "";
+  for (let v = 0; v <= topV; v += step) s += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 8}" y="${y(v) + 5}" text-anchor="end">${v}</text>`;
+  bs.forEach((b, n) => {
+    const x = L + slot * n + (slot - w) / 2, parts = OUT.filter(([k]) => b[k]);
+    let v = 0, bars = "";
+    parts.forEach(([k], m) => {
+      const last = m === parts.length - 1, y1 = y(v) - (m ? 2 : 0), y0 = y(v += b[k]), q = last ? Math.min(4, w / 2, y1 - y0) : 0;
+      bars += `<path class="${k}" d="M${x} ${y1}V${y0 + q}q0 ${-q} ${q} ${-q}H${x + w - q}q${q} 0 ${q} ${q}V${y1}Z"/>`;
+    });
+    const words = parts.map(([k, t]) => `${b[k]} ${t}`).join(", ");
+    s += `<g ${v ? `tabindex="0" role="img" aria-label="${b.label}: ${words}" data-n="${n}"` : ""}>${v ? `<rect class="slot" x="${L + slot * n}" y="${T}" width="${slot}" height="${B - T}"/>` : ""}${bars}</g>`;
+    const cx = L + slot * n + slot / 2, edge = cx > W - 24;
+    if (n % every === 0) s += `<text x="${edge ? W : cx}" y="${H - 6}" text-anchor="${edge ? "end" : "middle"}">${b.label}</text>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" role="group" aria-label="Problems over time">${s}</svg><div class="tip" hidden></div>`;
+}
+const CAUSE_HELP = {resources: "The service got too little memory or processor time.", image: "The service was told to run a version that is missing or wrong.", config: "A setting the service reads was wrong or missing.",
+  probe: "The test that asks \"are you alive?\" was set up wrong, so a working service looked broken.", selector: "Traffic was sent to the wrong place.", replicas: "Too many or too few copies of the service were running.",
+  networkpolicy: "A network rule blocked parts of the system from talking to each other.", pvc_size: "The service ran out of disk space.", action: "One copy got stuck and had to be replaced. No setting was wrong.",
+  none: "For example a bug in the application code, which Devon doesn't change.", undiagnosed: "Devon is still looking for the cause."};
+const LEGEND = '<div class="legend"><span data-help="Fixed" data-text="The fix was applied and the service stayed healthy afterwards."><i class="fixed"></i>Fixed</span><span data-help="Still open" data-text="Devon is working on it, or it waits for a person."><i class="open"></i>Still open</span><span data-help="Handed to an engineer" data-text="Devon found no fix it is allowed to make, so a person has to solve it."><i class="handed"></i>Handed to an engineer</span></div>';
+const barsHtml = (rows) => {
+  const few = rows.length > 6 ? [...rows.slice(0, 5), {name: "Other", count: rows.slice(5).reduce((a, r) => a + r.count, 0)}] : rows, most = Math.max(...few.map(r => r.count));
+  const all = rows.reduce((a, r) => a + r.count, 0);
+  return few.map(r => `<li${help(CAUSE[r.name] || r.name, `${r.count} of ${all} problems (${Math.round(100 * r.count / all)}%). ${CAUSE_HELP[r.name] || ""}`)}><div><span>${esc(CAUSE[r.name] || r.name)}</span><b>${r.count}</b></div><i style="--w:${100 * r.count / most}%"></i></li>`).join("");
+};
+const plots = {};                         // plot element id -> its buckets, for the tooltip
+function drawPlot(id, bs) { const el = document.getElementById(id); plots[id] = bs; if (el.clientWidth) put(id, plotSvg(bs, el.clientWidth, el.clientHeight)); }
+function renderOverview() {
+  const o = stats;
+  document.querySelectorAll("[data-hours]").forEach(b => b.setAttribute("aria-pressed", String(Number(b.dataset.hours) === hours)));
+  if (!o) return;
+  const when = PERIOD[o.hours], was = o.previous, before = `the ${PERIOD[o.hours].replace("the last ", "")} before`;
+  const rest = [o.handed && `${o.handed} went to an engineer`, o.open && `${o.open} ${o.open === 1 ? "is" : "are"} still open`, o.noise && `${plural(o.noise, "false alarm")} ${o.noise === 1 ? "was" : "were"} ignored`].filter(Boolean);
+  const lead = !o.total ? `Nothing broke in ${when}` : o.total === 1 ? `${o.fixed ? "Devon fixed the only problem" : "There was one problem"} in ${when}` : o.fixed === o.total ? `Devon fixed all ${o.total} problems in ${when}` : `Devon fixed ${o.fixed} of ${o.total} problems in ${when}`;
+  const list = rest.length > 1 ? `${rest.slice(0, -1).join(", ")} and ${rest.at(-1)}` : rest[0];
+  // Every number says how it compares with the same length of time before it.
+  const diff = (now, then, more, less, show = String) => then == null || now == null || !was.total ? "" : Math.abs(now - then) < 0.5 ? `Same as ${before}` : `${show(Math.abs(now - then))} ${now > then ? more : less} than ${before}`;
+  const share = (x) => x.total ? Math.round(100 * x.fixed / x.total) : null;
+  const figs = [["Problems", o.total, was.total ? diff(o.total, was.total, "more", "fewer") : `None recorded in ${before}`, `Everything that broke in ${when}. False alarms are not counted.`],
+    ["Fixed by Devon", o.total ? `${share(o)}%` : "None", diff(share(o), share(was), "points higher", "points lower"), `${o.fixed} of ${o.total} problems were fixed and stayed healthy. The rest are open or went to an engineer.`],
+    ["Typical time to fix", o.median_fix_s != null ? dur(o.median_fix_s) : "None yet", diff(o.median_fix_s, was.median_fix_s, "slower", "faster", dur), "From noticing a problem to a confirmed fix. Half took less than this, half took more."],
+    ["Typical wait for approval", o.median_wait_s != null ? dur(o.median_wait_s) : "None", o.fixed ? `${o.auto} of ${o.fixed} fixes needed no approval` : "No fixes yet", "How long a ready fix waited for a person. This time is part of the time to fix."],
+    ["Model use", `${(o.tokens / 1000).toFixed(1)}K tokens`, o.total + o.noise ? `About ${(o.tokens / 1000 / (o.total + o.noise)).toFixed(1)}K per problem` : "No model calls", "How much Devon used the AI model. Tokens are the units it is billed by. False alarms are included."]];
+  put("o-top", `<h1>${lead}</h1>${list ? `<p class="sub">${list}.</p>` : ""}<dl class="figures">${figs.map(([k, v, c, t]) => `<div${help(k, t)}><dt>${k}</dt><dd>${v}<small>${c}</small></dd></div>`).join("")}</dl>`);
+  const need = o.attention;
+  put("attention", need.length ? `<ul>${need.map(i => { const [words, tone] = stateOf(i);
+    return `<li><button class="q ${tone}" data-pick="${i.id}" data-key="a${i.id}"${help(`${i.workload}: ${words.toLowerCase()}`, `${STATE_HELP[i.state] || ""} Click to open it.`)}><i aria-hidden="true"></i><b>${esc(i.workload)}</b><time class="dur" data-c="${i.created}" data-r=""></time><span>${esc(words)}</span></button></li>`; }).join("")}</ul>` : "<p>Nothing is open or handed over.</p>");
+  tick();
+  $("#o-time").hidden = $("#o-causes").hidden = !o.total;
+  if (!o.total) return;
+  put("causes", barsHtml(o.causes.map(c => ({name: c.cause, count: c.count}))));
+  const shown = buckets(o);
+  $("#plot").hidden = asTable; $("#o-table").hidden = !asTable;
+  if (asTable) put("o-table", `<table><thead><tr><th scope="col">Started</th><th scope="col">Fixed</th><th scope="col">Still open</th><th scope="col">Handed over</th></tr></thead><tbody>${shown.filter(b => b.fixed + b.open + b.handed).map(b => `<tr><th scope="row">${b.label}</th><td>${b.fixed}</td><td>${b.open}</td><td>${b.handed}</td></tr>`).join("")}</tbody></table>`);
+  else drawPlot("plot", shown);
+}
+function tip(e) {
+  const g = e.target.closest?.(".plot [data-n]"), plot = g?.closest(".plot"), t = plot?.querySelector(".tip");
+  document.querySelectorAll(".tip").forEach(x => { x.hidden = x !== t; });
+  if (!t) return;
+  const b = plots[plot.id][g.dataset.n], box = plot.getBoundingClientRect(), r = g.getBoundingClientRect();
+  t.textContent = [b.label, ...OUT.filter(([k]) => b[k]).map(([k, w]) => `${b[k]} ${w}`)].join("\n");
+  const x = r.left - box.left;
+  t.style.left = x > box.width / 2 ? "auto" : `${x + r.width + 6}px`; t.style.right = x > box.width / 2 ? `${box.width - x + 6}px` : "auto";
+}
+
+/* ---------- hover help ---------- */
+function showHelp(el) {
+  const box = $("#help");
+  if (helped && helped !== el) helped.removeAttribute("aria-describedby");
+  helped = el;
+  box.hidden = !el;
+  if (!el) return;
+  box.firstChild.textContent = el.dataset.help; box.lastChild.textContent = el.dataset.text;
+  if (el.matches("button, a")) el.setAttribute("aria-describedby", "help");
+  // Below the thing, or above it when there is no room; never over it and never off the screen.
+  const r = el.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight, below = r.bottom + 8 + h < innerHeight;
+  const x = r.width > 400 && pointer ? pointer.x - w / 2 : r.left + r.width / 2 - w / 2;
+  box.style.transform = `translate(${Math.round(Math.max(8, Math.min(innerWidth - w - 8, x)))}px, ${Math.round(below ? r.bottom + 8 : Math.max(8, r.top - h - 8))}px)`;
+}
+document.addEventListener("pointerover", (e) => { pointer = {x: e.clientX, y: e.clientY}; const el = e.target.closest?.("[data-help]") || null; if (el !== helped) showHelp(el); });
+document.documentElement.addEventListener("pointerleave", () => showHelp(null));
+document.addEventListener("focusin", (e) => { if (e.target.matches(":focus-visible")) showHelp(e.target.closest("[data-help]")); });
+document.addEventListener("focusout", () => showHelp(null));
+document.addEventListener("click", () => showHelp(null));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") showHelp(null); });
+document.addEventListener("scroll", () => showHelp(null), true);
+// The page redraws itself; carry the box over to the redrawn element, or close it.
+function keepHelp() {
+  if (!helped || helped.isConnected) return;
+  const el = pointer && document.elementFromPoint(pointer.x, pointer.y)?.closest("[data-help]");
+  showHelp(el || null);
+}
+
+/* ---------- ask ---------- */
+let reply = null;                         // {question, text?, error?, data?}
+function renderReply() {
+  if (!reply) return;
+  const d = reply.data, c = d?.chart, over = c && PERIOD[c.hours];
+  const cites = d?.incidents.length ? `<ul class="cites" aria-label="Incidents in this answer">${d.incidents.map(i => { const [words, tone] = stateOf(i);
+    return `<li><button class="q ${tone}" data-pick="${i.id}" data-key="c${i.id}"><i aria-hidden="true"></i><b>${esc(i.workload)}</b><time>${new Date(i.created * 1000).toLocaleString("en-GB", {day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})}</time><span>${esc(words)}: ${esc(i.title)}</span></button></li>`; }).join("")}</ul>` : "";
+  const chart = !c ? "" : c.group === "time"
+    ? `<section><div class="title"><h3>Problems in ${over}</h3><a href="#overview" data-period="${c.hours}">Open in Overview</a></div>${LEGEND}<div class="plot" id="reply-plot"></div></section>`
+    : `<section><h3>${c.group === "cause" ? "What caused problems" : "What broke"} in ${over}</h3><ul class="causes">${barsHtml(c.rows)}</ul></section>`;
+  put("reply", `<div class="reply ${chart ? "" : "single"}"><div><h2>${esc(reply.question)}</h2><p class="answer ${reply.error ? "err" : ""}">${esc(reply.text)}</p>${cites}</div>${chart}</div>`);
+  if (c?.group === "time") { delete cache["reply-plot"]; drawPlot("reply-plot", buckets(c)); }
+}
+async function askDevon(question) {
+  if ($("#ask-go").disabled) return;
+  $("#question").value = question; $("#ask-go").disabled = true;
+  reply = {question, text: "Reading the incident history…"}; renderReply();
+  try {
+    const r = await call("/api/ask", {question});
+    reply = r.ok ? {question, text: r.json.answer, data: r.json} : {question, error: true, text: r.status === 401 ? NO_TOKEN : `Devon couldn't answer: ${typeof r.json.detail === "string" ? r.json.detail : `error ${r.status}`}. Try again in a minute.`};
+  } catch { reply = {question, error: true, text: "Couldn't reach Devon. Try again."}; }
+  $("#ask-go").disabled = false; renderReply();
+}
+for (const ev of ["pointerover", "focusin"]) document.addEventListener(ev, tip);
+
+function tick() {
+  keepHelp();
+  const now = Date.now() / 1000;
+  document.querySelectorAll(".dur").forEach(e => { e.textContent = dur(Math.max(0, (Number(e.dataset.r) || now) - Number(e.dataset.c))); });
+}
+function setStatus(tone, text) {
+  const el = $("#status");
+  el.className = `status ${tone}`;
+  if (el.textContent !== text) el.textContent = text;
+}
+
+// Who watches the watcher: is Devon itself fit to be trusted right now?
+function selfHtml(stale) {
+  const n = Object.keys(LIMITS).length, wd = health.watchdog_age_s, left = Math.min(...Object.values(health.token_hours_left || {}).filter(h => h != null));
+  const bits = [stale.length ? `${plural(stale.length, "detector")} silent: ${esc(stale.join(", "))}` : `all ${n} detectors reporting`,
+    wd == null ? "no alert heartbeat yet" : wd < 600 ? "alerts connected" : `no alert heartbeat for ${dur(wd)}`, left < 24 && (left > 0 ? `cluster access ends in ${dur(left * 3600)}` : "cluster access has expired")].filter(Boolean);
+  $("#o-self").classList.toggle("bad", stale.length > 0 || wd >= 600 || left <= 0);
+  put("o-self", `<b>${stale.length ? "Devon is partly blind" : "Devon is watching"}</b>: ${bits.join(", ")}`);
+}
+const LIMITS = {watch: 120, logs: 120, probe: 120, sweep: 400};      // seconds; the same as agent/metrics.py
+
+function renderHealth(ok) {
+  let msg = "";
+  if (!ok) { setStatus("down", "Devon is offline"); $("#o-self").classList.add("bad"); put("o-self", "<b>Devon is offline</b>: these numbers are from before it stopped answering"); msg = "Can't reach the agent. Start it with make agent; this page reconnects on its own."; }
+  else {
+    const ns = (health.namespaces || []).join(", ");
+    if (ns) { $("#who").textContent = ns; document.title = `${ns}: Devon`; }
+    $("#autonomy").hidden = false;
+    document.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === (health.mode === "trust" ? "trust" : "notrust"))));
+    const stale = Object.entries(LIMITS).filter(([d, lim]) => !(health.detectors[d] != null && health.detectors[d] < lim)).map(([d]) => d);
+    if (stale.length) msg = `Not running: ${stale.join(", ")} detector${stale.length > 1 ? "s" : ""}. New problems may be missed.`;
+    selfHtml(stale);
+  }
+  const box = $("#alert");
+  if (box.textContent !== msg) box.textContent = msg;
+  box.hidden = !msg;
 }
 
 // Write calls carry API_TOKEN when the agent has one. The page asks once and remembers it in this browser.
-function savedToken() { try { return localStorage.getItem("devon-token") || ""; } catch { return ""; } }
-async function authFetch(url, opts = {}) {
-  const send = () => fetch(url, {...opts, headers: {...(opts.headers || {}), "X-Devon-Token": savedToken()}});
-  let r = await send();
+function savedToken() { try { return localStorage.getItem(TOKEN_KEY) || ""; } catch { return memToken; } }
+let memToken = "";
+function ask(dlg) {
+  return new Promise(res => { dlg.returnValue = ""; dlg.addEventListener("close", () => res(dlg.returnValue === "yes"), {once: true}); dlg.showModal(); });
+}
+const NO_TOKEN = "Not allowed: the API token is missing or wrong.";
+async function call(url, body) {
+  const go = () => fetch(BASE + url, {method: "POST", headers: {"Content-Type": "application/json", "X-Devon-Token": savedToken()}, body: JSON.stringify(body || {})});
+  let r = await go();
   if (r.status === 401) {
-    const t = prompt("This Devon needs its API token to make changes (API_TOKEN in .env):");
-    if (!t) return r;
-    try { localStorage.setItem("devon-token", t.trim()); } catch { /* private window: ask again next time */ }
-    r = await send();
+    $("#token").value = "";
+    if (await ask($("#token-dialog")) && $("#token").value.trim()) {
+      memToken = $("#token").value.trim();
+      try { localStorage.setItem(TOKEN_KEY, memToken); } catch { /* private window: kept until the page closes */ }
+      r = await go();
+    }
   }
-  return r;
+  return {ok: r.ok, status: r.status, json: await r.json().catch(() => ({}))};
+}
+async function send(url, body) {
+  const r = await call(url, body);
+  return r.status === 401 ? NO_TOKEN : r.ok ? r.json.message || "" : `Devon refused: ${r.json.detail || r.status}`;
+}
+async function run(url, body, waiting) {
+  const i = data?.incidents.find(x => x.id === sel);
+  const say = (text) => { note = i ? {id: i.id, state: i.state, text} : null; };
+  busy = true; say(waiting); render();
+  let text;
+  try { text = sentence(await send(url, body)); } catch { text = "Couldn't reach Devon. Try again."; }
+  busy = false; say(text);
+  await refresh();
 }
 
-async function post(url) {
-  try { return await (await authFetch(url, {method: "POST"})).json(); } catch { return {}; }
-}
-
-let prev = {}, data = null, health = null;
-function tick() {
-  const now = Date.now() / 1000;
-  document.querySelectorAll(".dur[data-c]").forEach(e => { e.textContent = dur((Number(e.dataset.r) || now) - Number(e.dataset.c)); });
-}
-
-function render(force) {
-  if (force) prev = {};
-  if (!data) return;
-  const all = data.incidents;
-  const need = all.filter(i => i.state === "AWAITING_APPROVAL");
-  const live = all.filter(i => LIVE.includes(i.state));
-  const done = all.filter(i => i.state === "RESOLVED" || i.state === "ESCALATED");
-  document.title = need.length ? `(${need.length}) Devon` : "Devon";
-  setStatus(need.length ? ["need", `${need.length} need${need.length === 1 ? "s" : ""} you`]
-    : live.length ? ["live", `Working on ${live.length}`] : ["", "All healthy"]);
-  const finished = all.filter(i => ["RESOLVED", "ESCALATED", "DROPPED"].includes(i.state)).length;
-  $("#clear").disabled = !finished;
-  const cleared = data.stats.cleared || 0;
-  $("#restore").hidden = !cleared;
-  $("#restore").innerHTML = `Restore ${cleared}<span class="wide"> cleared</span>`;
-  const items = [...need.map(i => [i, "need"]), ...live.map(i => [i, "live"]), ...done.map(i => [i, "done"])];
-  const html = items.map(([i, k]) => card(i, k)).join("");
-  if (prev.all === html) { tick(); return; }
-  const typing = document.activeElement?.classList.contains("reason");
-  if (typing) return;
-  prev.all = html;
-  const box = $("#l-all");
-  box.innerHTML = html || `<p class="empty-note">No incidents.</p>`;
-  box.querySelectorAll(".card").forEach(c => { if (!ui.seen.has(c.id)) { ui.seen.add(c.id); if (ui.booted) c.classList.add("new"); } });
-  tick(); ui.booted = true;
-}
-function setStatus([tone, text]) {
-  const el = $("#status");
-  el.className = `status ${tone}`;
-  el.lastElementChild.textContent = text;
-}
-
-function renderHealth(ok) {
-  if (!ok) setStatus(["down", "Agent offline"]);
-  else {
-    const trustOn = health.mode === "trust";
-    const m = $("#mode");
-    m.hidden = false; m.textContent = trustOn ? "Trust" : "NoTrust"; m.className = `mode ${trustOn ? "trust" : ""}`;
-    m.title = trustOn ? "Trust mode: Devon applies simple, low-risk fixes when both confidence scores and every other Trust check qualify. Click to switch it off."
-      : "NoTrust mode: a person approves every fix. Click to switch to Trust.";
+async function act(what) {
+  const id = sel;
+  if (what === "explain") {
+    $("#explain").textContent = "Asking the model…"; $("#explain-dialog").showModal();
+    let text; try { text = await send(`/api/incidents/${id}/explain`, {who: "web"}); } catch { text = "Couldn't reach Devon. Try again."; }
+    $("#explain").textContent = sentence(text); return;
   }
-  const box = $("#alert");
-  let msg = "";
-  if (!ok) msg = "Can't reach the agent. Start it with make agent; this page reconnects on its own.";
-  else {
-    const limits = {watch: 120, logs: 120, probe: 120, sweep: 400};
-    const stale = Object.entries(limits).filter(([d, lim]) => !(health.detectors[d] != null && health.detectors[d] < lim)).map(([d]) => d);
-    if (stale.length) msg = `Not running: ${stale.join(", ")} detector${stale.length > 1 ? "s" : ""}. New problems may be missed.`;
-  }
-  box.textContent = msg; box.hidden = !msg;
+  if (what === "clear") { picked = false; sel = null; history.replaceState(null, "", location.pathname); return run(`/api/incidents/${id}/clear`, null, ""); }
+  if (what === "reject") { rejecting = id; render(); $("#reason")?.focus(); return; }
+  if (what === "cancel") { rejecting = null; render(); $('[data-act="reject"]')?.focus(); return; }
+  picked = true;   // follow it through; never swap in another incident's Approve button under the cursor
+  return run(`/api/incidents/${id}/${what}`, {who: "web"}, "Sending…");
+}
+
+async function loadDetail() {
+  const id = sel;
+  if (id == null) return;
+  try {
+    const d = await fetch(`${BASE}/api/incidents/${id}`).then(r => { if (r.status === 404) { gone.add(id); render(); } return r.ok ? r.json() : null; });
+    if (d && id === sel) { detail = d; render(); }
+  } catch { /* the next refresh retries */ }
 }
 
 async function refresh() {
   try {
-    [data, health] = await Promise.all([fetch("/api/incidents").then(r => r.json()), fetch("/api/health").then(r => r.json())]);
-  } catch {
-    renderHealth(false);
-    return;
-  }
+    [data, health] = await Promise.all(["/api/incidents", "/api/health"].map(u => fetch(BASE + u).then(r => { if (!r.ok) throw new Error(`${u}: ${r.status}`); return r.json(); })));
+  } catch { renderHealth(false); return; }
   // A rendering bug is not an unreachable agent: log it and keep the rest of the page.
-  try { renderHealth(true); render(false); } catch (e) { console.error("render failed", e); }
-  for (const id of ui.open) loadDetail(id);
+  try { renderHealth(true); render(); } catch (e) { console.error("render failed", e); }
+  if (view === "overview" && Date.now() - statsAt > 9000) loadOverview();
+  await loadDetail();
 }
 
-$("#clear").addEventListener("click", async () => { $("#clear").disabled = true; await post("/api/incidents/clear"); prev = {}; refresh(); });
-$("#mode").addEventListener("click", async () => {
-  const toTrust = health?.mode !== "trust";
-  if (toTrust && !confirm("Switch to Trust mode? Devon will apply simple, low-risk fixes when both confidence scores and every other Trust check qualify.")) return;
-  try { await authFetch("/api/mode", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({mode: toTrust ? "trust" : "notrust", who: "web"})}); } catch {}
-  refresh();
-});
-$("#restore").addEventListener("click", async () => { await post("/api/incidents/restore"); prev = {}; refresh(); });
 document.addEventListener("click", (e) => {
-  const b = e.target.closest("[data-act]"); if (b) { act(Number(b.dataset.id), b.dataset.act); return; }
+  const q = e.target.closest("[data-pick]"); if (q) return select(Number(q.dataset.pick));
+  const p = e.target.closest("[data-period]"); if (p) { hours = Number(p.dataset.period); return; }   // the link itself opens the page
+  const x = e.target.closest(".tries button"); if (x) return askDevon(x.textContent);
+  const a = e.target.closest("[data-act]"); if (a) return act(a.dataset.act);
+  const t = e.target.closest("[data-tab]"); if (t) { tab = t.dataset.tab; return render(); }
+  const h = e.target.closest("[data-hours]"); if (h) { hours = Number(h.dataset.hours); renderOverview(); return loadOverview(); }
+  const m = e.target.closest("[data-mode]"); if (m) return setMode(m.dataset.mode);
 });
-document.addEventListener("toggle", (e) => {
-  const d = e.target; if (!d.matches?.("details.bts")) return;
-  const id = Number(d.dataset.id);
-  if (d.open) { if (!ui.open.has(id)) { ui.open.add(id); loadDetail(id); } } else ui.open.delete(id);
-}, true);
+document.addEventListener("submit", (e) => {
+  if (e.target.id === "ask-form") { e.preventDefault(); const q = $("#question").value.trim(); if (q) askDevon(q); return; }
+  if (e.target.id !== "reject-form") return;
+  e.preventDefault();
+  const r = $("#reason"), reason = r.value.trim();
+  if (!reason) { r.setAttribute("aria-invalid", "true"); $("#reason-err").textContent = "Write a reason, so Devon can try something else."; r.focus(); return; }
+  rejecting = null; picked = true;
+  run(`/api/incidents/${sel}/reject`, {who: "web", reason}, "Sending…");
+});
+async function setMode(mode) {
+  if (mode === health?.mode) return;
+  if (mode === "trust" && !await ask($("#trust-dialog"))) return;
+  let text = "";
+  try { text = await send("/api/mode", {mode, who: "web"}); } catch { text = "Couldn't reach Devon. Try again."; }
+  await refresh();
+  if (health?.mode !== mode) { $("#alert").textContent = text || "The mode did not change."; $("#alert").hidden = false; }
+}
+$("#clear").addEventListener("click", () => run("/api/incidents/clear", null, ""));
+$("#restore").addEventListener("click", () => run("/api/incidents/restore", null, ""));
+$("#tabs").addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  tab = TABS[(TABS.indexOf(tab) + (e.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length]; render(); $(`#t-${tab}`).focus();
+});
+$("#as-table").addEventListener("click", () => { asTable = !asTable; $("#as-table").textContent = asTable ? "Show as chart" : "Show as table"; $("#as-table").setAttribute("aria-pressed", String(asTable)); renderOverview(); });
+new ResizeObserver(() => { if (view === "overview") renderOverview(); if (view === "ask") renderReply(); }).observe($("#shell"));
+new ResizeObserver(() => { if (data) drawGraph(data.incidents.find(i => i.id === sel) || null); }).observe($("#graph"));
 
-const deep = /^#incident-(\d+)$/.exec(location.hash);
-if (deep) ui.open.add(Number(deep[1]));
-refresh().then(() => { if (deep) document.getElementById(`incident-${deep[1]}`)?.scrollIntoView({block: "start"}); });
+// Links in Telegram and in pull requests point at #incident-N; #overview and #ask are the other two pages.
+// The way back to the list, with how many decisions wait at the other Devons.
+async function others() {
+  try {
+    const {devons} = await (await fetch("/api/fleet")).json(), here = BASE ? BASE + "/" : "/board";
+    const n = devons.filter(d => d.path !== here).reduce((sum, d) => sum + (d.waiting || 0), 0), em = $("#back em");
+    $("#back").hidden = devons.length < 2;
+    em.hidden = !n; em.textContent = n;
+    $("#back").dataset.text = "Back to the list, to open another Devon." + (n ? ` ${n === 1 ? "One fix waits" : n + " fixes wait"} for approval there.` : "");
+    em.setAttribute("aria-label", `${n} waiting for approval there`); em.setAttribute("role", "img");
+  } catch { /* the board itself reports a lost connection */ }
+}
+
+function route() {
+  const m = /^#incident-(\d+)$/.exec(location.hash);
+  view = {"#overview": "overview", "#ask": "ask"}[location.hash] || "incidents";
+  if (m && Number(m[1]) !== sel) { gone.delete(Number(m[1])); sel = Number(m[1]); picked = true; tab = "fix"; detail = null; rejecting = null; }
+  showView();
+  if (view === "overview") { renderOverview(); loadOverview(); }
+  if (view === "ask") { renderReply(); $("#question").focus(); }
+}
+window.addEventListener("hashchange", () => { route(); refresh(); });
+route();
+refresh();
 setInterval(refresh, 2000); setInterval(tick, 1000);
+others(); setInterval(others, 15000);
 </script>
 </body>
 </html>
