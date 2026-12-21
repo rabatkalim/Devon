@@ -29,7 +29,7 @@ from agent.store import TERMINAL
 log = logging.getLogger("devon.server")
 SCOREBOARD = Path(__file__).resolve().parent.parent / "scoreboard" / "index.html"
 FLEET = SCOREBOARD.with_name("fleet.html")
-LOGO = SCOREBOARD.with_name("logo.png")
+LOGO = SCOREBOARD.with_name("devon-logo.png")
 MAX_OVERVIEW_HOURS = 30 * 24
 OPEN_LIMIT = 10  # open incidents listed per Devon in the fleet view
 # What the board of another Devon may call through this one (/d/<key>/api/...): the board's own calls and nothing
@@ -314,7 +314,7 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
     async def own_board():
         return FileResponse(SCOREBOARD)
 
-    @app.get("/logo.png")
+    @app.get("/devon-logo.png")
     async def logo():
         return FileResponse(LOGO, headers={"Cache-Control": "public, max-age=86400"})
 
