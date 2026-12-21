@@ -25,7 +25,30 @@ for arg in "$@"; do
 done
 
 [ -f .env ] || { echo "no .env: run  cp .env.example .env  and fill it in (see the TODO list in README.md)" >&2; exit 1; }
-set -a; . ./.env; set +a
+# Read .env as data, the way the agent (pydantic) reads it: KEY=VALUE per line, optional quotes, no shell
+# evaluation. Sourcing it broke on values like "a, b" (space after a comma) and expanded `$` in tokens.
+# Variables already set in the environment win, as they do for the agent.
+load_env() {
+  local n=0 line key val
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    line=${line%$'\r'}
+    [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
+    if [[ ! $line =~ ^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=[[:space:]]*(.*)$ ]]; then
+      echo "    WARNING: .env line $n is not KEY=VALUE; ignored" >&2
+      continue
+    fi
+    key=${BASH_REMATCH[2]} val=${BASH_REMATCH[3]}
+    if [[ $val =~ ^\"(.*)\"[[:space:]]*$ || $val =~ ^\'(.*)\'[[:space:]]*$ ]]; then
+      val=${BASH_REMATCH[1]}
+    else
+      val=${val%%[[:space:]]#*}                  # inline comment
+      val=${val%"${val##*[![:space:]]}"}         # trailing spaces
+    fi
+    [ -n "${!key+x}" ] || export "$key=$val"
+  done < .env
+}
+load_env
 
 GITOPS_REPO=${GITOPS_REPO:-rabatkalim/devon-gitops}
 GITOPS_REPO_URL=${GITOPS_REPO_URL:-https://github.com/$GITOPS_REPO.git}
@@ -108,7 +131,15 @@ echo "    shop alerts   -> $SHOP_WEBHOOK"
 helm repo add prometheus-community https://prometheus-community.github.io/helm-charts >/dev/null 2>&1 || true
 helm repo update prometheus-community >/dev/null
 mkdir -p .work
-sed -e "s#AGENT_WEBHOOK#${AGENT_WEBHOOK}#" -e "s#SHOP_WEBHOOK#${SHOP_WEBHOOK}#" infra/prometheus-values.yaml > .work/prometheus-values.yaml
+if [ -n "${WEBHOOK_TOKEN:-}" ]; then
+  [[ $WEBHOOK_TOKEN =~ ^[A-Za-z0-9._~+/=-]+$ ]] || { echo "WEBHOOK_TOKEN may only use letters, digits and ._~+/=-" >&2; exit 1; }
+  TOKEN_SED=(-e "s#WEBHOOK_TOKEN#${WEBHOOK_TOKEN}#")
+else
+  TOKEN_SED=(-e "/WEBHOOK_TOKEN/d")
+fi
+sed -e "s#AGENT_WEBHOOK#${AGENT_WEBHOOK}#" -e "s#SHOP_WEBHOOK#${SHOP_WEBHOOK}#" "${TOKEN_SED[@]}" \
+  infra/prometheus-values.yaml > .work/prometheus-values.yaml
+chmod 600 .work/prometheus-values.yaml
 helm --kube-context "$CTX" upgrade --install kps prometheus-community/kube-prometheus-stack \
   --version "$KPS_VERSION" -n monitoring --create-namespace -f .work/prometheus-values.yaml --wait --timeout 10m >/dev/null
 
@@ -163,7 +194,8 @@ if [ "$IN_CLUSTER" = 1 ]; then
   secret() {  # name telegram-token
     k -n devon-system create secret generic "$1" --dry-run=client -o yaml \
       --from-literal=LLM_API_KEY="${LLM_API_KEY:-}" --from-literal=GITHUB_TOKEN="${GITHUB_TOKEN:-}" \
-      --from-literal=TELEGRAM_BOT_TOKEN="$2" | k apply -f - >/dev/null
+      --from-literal=TELEGRAM_BOT_TOKEN="$2" --from-literal=API_TOKEN="${API_TOKEN:-}" \
+      --from-literal=WEBHOOK_TOKEN="${WEBHOOK_TOKEN:-}" | k apply -f - >/dev/null
   }
   secret devon-demo-secrets "${TELEGRAM_BOT_TOKEN:-}"
   secret devon-shop-secrets "${TELEGRAM_BOT_TOKEN_SHOP:-}"

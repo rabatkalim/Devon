@@ -57,6 +57,11 @@ async def main() -> None:
     s.kubeconfig_read = ensure_kubeconfig(s.kubeconfig_read, s.token_dir_read, ns)
     s.kubeconfig_gate = ensure_kubeconfig(s.kubeconfig_gate, s.token_dir_gate, ns)
     s.kubeconfig_actor = ensure_kubeconfig(s.kubeconfig_actor, s.token_dir_actor, ns)
+    if not s.api_token:
+        log.warning("API_TOKEN is empty: anyone who can reach port %d can approve fixes on the scoreboard. "
+                    "Set API_TOKEN before exposing it beyond this machine.", s.agent_port)
+    if s.telegram_bot_token and not s.telegram_approvers:
+        log.warning("TELEGRAM_APPROVERS is empty: anyone in the chat can approve fixes.")
     store = Store(s.db_path)
     kube = Kube(s.kubeconfig_read, namespace_scoped=s.namespace_scoped)
     repo = GitRepo(s.gitops_url, s.gitops_workdir, s.gitops_branch, s.github_token)

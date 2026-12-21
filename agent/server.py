@@ -9,7 +9,9 @@ from pathlib import Path
 
 import httpx
 
-from fastapi import FastAPI, HTTPException, Request
+import hmac
+
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -28,10 +30,28 @@ class Decision(BaseModel):
     reason: str = ""
 
 
+def presented_token(req: Request) -> str:
+    auth = req.headers.get("authorization", "")
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return req.headers.get("x-devon-token", "").strip()
+
+
+def token_guard(expected: str):
+    """FastAPI dependency: 401 unless the request carries `expected` (no check when it is empty)."""
+    def check(req: Request) -> None:
+        if expected and not hmac.compare_digest(presented_token(req).encode(), expected.encode()):
+            raise HTTPException(401, "missing or wrong token", headers={"WWW-Authenticate": "Bearer"})
+    return check
+
+
 def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
     app = FastAPI(title="devon agent")
+    # Changing things (approving a fix, clearing incidents) needs API_TOKEN; reading the board doesn't.
+    write = [Depends(token_guard(getattr(settings, "api_token", "") or ""))]
+    webhook = [Depends(token_guard(getattr(settings, "webhook_token", "") or ""))]
 
-    @app.post("/alerts")
+    @app.post("/alerts", dependencies=webhook)
     async def alerts(req: Request):
         payload = await req.json()
         sigs, watchdog = alert_signals(payload)
@@ -86,17 +106,17 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
         }
 
     # Declared before /api/incidents/{iid}/... so "clear" and "restore" are not read as ids.
-    @app.post("/api/incidents/clear")
+    @app.post("/api/incidents/clear", dependencies=write)
     async def clear_all():
         n = store.clear_finished()
         return {"cleared": n, "message": f"cleared {n} finished incident{'s' if n != 1 else ''}"}
 
-    @app.post("/api/incidents/restore")
+    @app.post("/api/incidents/restore", dependencies=write)
     async def restore_all():
         n = store.restore_cleared()
         return {"restored": n, "message": f"restored {n} incident{'s' if n != 1 else ''}"}
 
-    @app.post("/api/incidents/{iid}/clear")
+    @app.post("/api/incidents/{iid}/clear", dependencies=write)
     async def clear_one(iid: int):
         if not store.get(iid):
             raise HTTPException(404, "no such incident")
@@ -112,15 +132,15 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
         return {**summary(inc), "diagnosis": inc.get("diagnosis"), "fix": inc.get("fix"), "gate": inc.get("gate"),
                 "triage": inc.get("triage"), "signals": store.signals(iid)[-40:], "steps": store.steps(iid)}
 
-    @app.post("/api/incidents/{iid}/approve")
+    @app.post("/api/incidents/{iid}/approve", dependencies=write)
     async def approve(iid: int, d: Decision):
         return {"message": await manager.approve(iid, d.who or "web")}
 
-    @app.post("/api/incidents/{iid}/reject")
+    @app.post("/api/incidents/{iid}/reject", dependencies=write)
     async def reject(iid: int, d: Decision):
         return {"message": await manager.reject(iid, d.who or "web", d.reason)}
 
-    @app.post("/api/incidents/{iid}/explain")
+    @app.post("/api/incidents/{iid}/explain", dependencies=write)
     async def explain(iid: int):
         return {"message": await manager.explain(iid)}
 
@@ -140,6 +160,7 @@ def create_app(manager, store, health, settings, notifier_name: str) -> FastAPI:
             "token_hours_left": {name: (round(h, 1) if (h := token_hours_left(path)) is not None else None)
                                  for name, path in (("devon-agent", getattr(settings, "kubeconfig_read", None)),
                                                     ("devon-gate", getattr(settings, "kubeconfig_gate", None))) if path},
+            "auth": {"api": bool(getattr(settings, "api_token", "")), "webhook": bool(getattr(settings, "webhook_token", ""))},
         }
 
     def fleet_entry(url: str, health: dict, data: dict) -> dict:

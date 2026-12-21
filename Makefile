@@ -1,14 +1,17 @@
 # devon: self-healing Kubernetes agent. `make help` for targets.
 SHELL := /bin/bash
-include $(wildcard .env)
-export
-GITOPS_REPO ?= rabatkalim/devon-gitops
+# Only these two are read from .env here. .env is not `include`d: make would keep quotes, expand `$` and
+# export the result over what the agent itself reads from .env (pydantic), so `make agent` and ./run.sh
+# could see different tokens.
+env_value = $(shell sed -n 's/^[[:space:]]*$(1)[[:space:]]*=[[:space:]]*//p' .env 2>/dev/null | tail -1 | sed "s/^[\"']//; s/[\"']$$//")
+GITOPS_REPO ?= $(or $(call env_value,GITOPS_REPO),rabatkalim/devon-gitops)
+KUBE_CONTEXT ?= $(or $(call env_value,KUBE_CONTEXT),kind-devon)
 GITOPS_REPO_URL ?= https://github.com/$(GITOPS_REPO).git
 KUBECONFORM_VERSION := v0.6.7
 
 .PHONY: help
 help: ## Show targets
-	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
+	@grep -hE '^[a-z-]+:.*##' Makefile | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
 
 .PHONY: deps tools seed up down kubeconfigs agent agent-offline fake-llm test scenarios chaos-list reset barrage shop in-cluster image eval
 
@@ -29,8 +32,8 @@ up: ## kind cluster + Prometheus/Alertmanager + ArgoCD + demo app + agent identi
 down: ## Delete the kind cluster
 	kind delete cluster --name devon
 
-kubeconfigs: ## Refresh the agent's read-only and gate kubeconfigs (tokens last 7 days)
-	./infra/kubeconfigs.sh
+kubeconfigs: ## Refresh the agent's kubeconfigs (tokens last 7 days)
+	KUBE_CONTEXT=$(KUBE_CONTEXT) ./infra/kubeconfigs.sh
 
 agent: ## Run the agent (needs LLM_API_KEY and GITHUB_TOKEN in .env)
 	uv run devon-agent

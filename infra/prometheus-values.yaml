@@ -43,9 +43,11 @@ alertmanager:
         webhook_configs:
           - url: AGENT_WEBHOOK
             send_resolved: true
+            http_config: { authorization: { credentials: "WEBHOOK_TOKEN" } }   # line removed by run.sh when empty
       - name: devon-shop
         webhook_configs:
           - url: SHOP_WEBHOOK
             send_resolved: true
+            http_config: { authorization: { credentials: "WEBHOOK_TOKEN" } }
 prometheusOperator:
   resources: { requests: { cpu: 50m, memory: 64Mi } }
