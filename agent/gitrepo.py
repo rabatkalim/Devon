@@ -85,6 +85,26 @@ class GitRepo:
             raise GitError("invalid commit sha")
         return await self.git("show", "--date=iso-strict", "--format=commit %H%nAuthor: %an%nDate: %ad%n%n    %s%n", sha)
 
+    async def restores_previous(self, base: str, suspect: str, path: str, before: str, after: str,
+                                detected_at: float, lookback_s: int) -> bool:
+        """Verify the proposed edit against immutable Git objects, independently of the model's account."""
+        if not (SHA_RE.fullmatch(base) and isinstance(suspect, str) and re.fullmatch(r"[0-9a-f]{7,40}", suspect)):
+            return False
+        if not PATH_RE.fullmatch(path) or ".." in path.split("/") or path.startswith("/"):
+            return False
+        try:
+            # Use the last change to this file on the deployed branch, including squash or merge commits.
+            entry = await self.git("log", "--first-parent", "-1", "--format=%H %ct", base, "--", path)
+            sha, timestamp = entry.split()
+            if not sha.startswith(suspect) or not detected_at - lookback_s <= int(timestamp) <= detected_at + 60:
+                return False
+            paths = await self.git("diff", "--name-only", "--no-renames", f"{sha}^1", sha, "--")
+            return (paths.splitlines() == [path]
+                    and await self.git("show", f"{base}:{path}") == before
+                    and await self.git("show", f"{sha}^1:{path}") == after)
+        except (GitError, ValueError, OSError):
+            return False  # missing history or a root commit needs a person
+
     def read(self, path: str) -> str:
         p = self._safe(path)
         return p.read_text()
@@ -102,20 +122,22 @@ class GitRepo:
         return p
 
     # --- write operations (only used after validation / approval) ----------
-    async def commit_branch(self, branch: str, files: dict[str, str], message: str) -> str:
-        """Create `branch` from origin/main with `files` written, push it. Returns sha.
+    async def commit_branch(self, branch: str, files: dict[str, str], message: str, base: str | None = None) -> str:
+        """Create `branch` from the investigated revision (default origin/main) and push it. Returns sha.
 
         Done in a separate worktree: the main checkout stays on main, so another incident reading
         manifests (evidence, gate) at the same time never sees this branch's unmerged change."""
         if not re.fullmatch(r"[A-Za-z0-9._/\-]+", branch) or ".." in branch:
             raise GitError(f"invalid branch name {branch!r}")
+        if base is not None and not SHA_RE.fullmatch(base):
+            raise GitError("invalid base revision")
         async with self.lock:
             await self.git("fetch", "-q", "origin", self.branch)
             wt = self.dir.parent / f".wt-{branch.replace('/', '-')}"
             await self.git("worktree", "prune", check=False)
             if wt.exists():
                 shutil.rmtree(wt)
-            await self.git("worktree", "add", "-q", "-f", "-B", branch, str(wt), f"origin/{self.branch}")
+            await self.git("worktree", "add", "-q", "-f", "-B", branch, str(wt), base or f"origin/{self.branch}")
             try:
                 for rel, content in files.items():
                     self._safe(rel)  # same path rules as the main checkout

@@ -4,12 +4,14 @@ import asyncio
 
 import pytest
 
+from agent.complexity import Assessment
 from agent.config import Settings
 from agent.gate.validate import GateResult, blast_radius
 from agent.notify.base import approval_card
 from agent.trust import AUTO_APPROVER, NO_CHANGE, action_approval_reason, approval_reason
 from tests.test_manager import DIAG, FakeGate, FakeLLM, FakeVerifier, make, sig, wait_state  # noqa: F401  (make is a fixture)
 
+SIMPLE = {"risk": "low", "confidence": 0.9, "assessment": {"level": "simple", "reason": "one rollback"}}
 GATE = {"passed": True, "checks": [], "blast_radius": ["rolling restart of Deployment/api (2 pods)"]}
 
 
@@ -19,7 +21,7 @@ def sim(**kw):
 
 def reason(live="trust", inc=None, confidence=0.9, risk="low", gate=GATE, auto=0):
     s = Settings(_env_file=None, trust_min_confidence=0.85, trust_max_auto_per_hour=3)
-    return approval_reason(s, live, inc or {}, {"confidence": confidence}, {"risk": risk}, gate, auto)
+    return approval_reason(s, live, inc or {}, {"confidence": confidence}, {**SIMPLE, "risk": risk}, gate, auto)
 
 
 @pytest.mark.parametrize("kw", [{}, {"confidence": 0.85}, {"auto": 2}, {"gate": sim()}])
@@ -39,8 +41,8 @@ def test_qualifying_fix_needs_no_human(kw):
     ({"risk": "medium"}, "risk is medium"),
     ({"risk": None}, "risk is unknown"),
     ({"confidence": 0.84}, "confidence 0.84"),
-    ({"confidence": None}, "confidence 0"),
-    ({"confidence": "nan"}, "confidence nan"),
+    ({"confidence": None}, "confidence is missing"),
+    ({"confidence": "nan"}, "confidence is missing or invalid"),
     ({"auto": 3}, "limit of 3"),
 ])
 def test_everything_else_needs_a_human(kw, expected):
@@ -57,19 +59,20 @@ def test_a_fix_that_changes_nothing_needs_a_human():
     ({"live": "notrust"}, "switched off"),
     ({"inc": {"reject_reason": "no"}}, "rejected"),
     ({"confidence": 0.84}, "confidence 0.84"),
-    ({"confidence": "nan"}, "confidence nan"),
+    ({"confidence": "nan"}, "confidence is missing or invalid"),
     ({"auto": 3}, "limit of 3"),
 ])
 def test_cluster_action_trust_rule(kw, expected):
     s = Settings(_env_file=None, trust_min_confidence=0.85, trust_max_auto_per_hour=3)
-    why = action_approval_reason(s, kw.get("live", "trust"), kw.get("inc", {}), {"confidence": kw.get("confidence", 0.9)},
+    why = action_approval_reason(s, kw.get("live", "trust"), {"fix": SIMPLE, **kw.get("inc", {})},
+                                 {"confidence": kw.get("confidence", 0.9)},
                                  kw.get("auto", 0))
     assert why is None if expected is None else expected in why
 
 
 class BlastGate(FakeGate):
     async def run(self, repo_dir, old, new, **kw):
-        r = GateResult(blast_radius=list(GATE["blast_radius"]))
+        r = GateResult(blast_radius=list(GATE["blast_radius"]), scope=Assessment("simple", "one Deployment"))
         r.add("allowlist", True, "ok")
         return r
 
@@ -80,7 +83,7 @@ async def test_trust_applies_without_approval(make):  # noqa: F811
     await m.on_signal(sig())
     inc = await wait_state(store, 1, {"RESOLVED", "ESCALATED", "AWAITING_APPROVAL"})
     assert inc["state"] == "RESOLVED" and inc["approver"] == AUTO_APPROVER
-    assert host.merged == [7] and notifier.approvals == []
+    assert host.merged == [7] and host.head_sha == "branchsha" and notifier.approvals == []
     tr = store.transitions(1)
     assert "AWAITING_APPROVAL" not in [t["to_state"] for t in tr]
     assert any("automatically" in t["note"] for t in tr if t["to_state"] == "APPLYING")
@@ -104,7 +107,7 @@ async def test_fallback_asks_and_the_card_says_why(make):  # noqa: F811
     await m.approve(1, "alice")
     assert (await wait_state(store, 1, {"RESOLVED"}))["approver"] == "alice"
     assert host.comments == []
-    assert "approved by alice (Trust mode, not applied automatically: confidence 0.8" in m.postmortem_markdown(1)
+    assert "approved by alice (Trust mode, not applied automatically: diagnosis confidence 0.8" in m.postmortem_markdown(1)
 
 
 async def test_notrust_postmortem_names_the_approver(make):  # noqa: F811
