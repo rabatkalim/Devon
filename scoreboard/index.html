@@ -364,7 +364,11 @@ const TOOL = {k8s_get: "Inspecting resources", k8s_events: "Reading events", k8s
   argocd_status: "Checking ArgoCD", runbook_search: "Searching runbooks"};
 const STEP = {evidence: "Collected the evidence", diagnosis: "Named the cause and wrote a fix", gate: "Ran the safety checks",
   simulation: "Tried it in the sandbox", memory: "Looked up similar past incidents", postmortem: "Wrote the postmortem"};
-const stepText = (s) => s.kind === "tool" ? TOOL[s.name] || `Running ${s.name}` : s.kind === "action" ? `Cluster action: ${s.name}` : s.kind === "second_opinion" ? `Second AI opinion: ${s.name}` : STEP[s.kind] || sentence(`${s.kind} ${s.name}`);
+// Trust mode: a second model call diagnosed the same evidence without seeing the first answer.
+const SECOND = {agreed: ["healthy", "A blind second opinion agreed on the cause"], disagreed: ["broken", "A blind second opinion did not agree on the cause"], unavailable: ["muted", "The blind second opinion could not be completed"]};
+const SECOND_HELP = ["Blind second opinion", "Before applying a fix by itself, Devon asks the AI again with the same evidence but without showing the first answer. Unless both agree, a person decides."];
+const secondRow = (i) => { const [tone, words] = SECOND[i.second_opinion] || []; return tone ? check(tone, words, SECOND_HELP) : ""; };
+const stepText = (s) => s.kind === "tool" ? TOOL[s.name] || `Running ${s.name}` : s.kind === "action" ? `Cluster action: ${s.name}` : s.kind === "second_opinion" ? SECOND[s.name]?.[1] || "Asked for a blind second opinion" : STEP[s.kind] || sentence(`${s.kind} ${s.name}`);
 
 const help = (title, text) => ` data-help="${esc(title)}" data-text="${esc(text)}"`;
 const STATE_HELP = {
@@ -536,8 +540,7 @@ function proofHtml(i) {
   if (ran.length) rows.push(bad.length ? check("broken", `Failed: ${esc(bad.map(c => c.name).join(", "))}`, ["Safety checks", "A fix that fails a check is never offered for approval."]) : check("healthy", left ? `Passed ${rest} safety checks, ${left} skipped` : `Passed all ${rest} safety checks`, ["Safety checks", `Automatic tests every fix must pass before you see it: ${ran.map(c => c.name).join(", ")}. Open Evidence for each one.`]));
   if (i.fix_risk || i.complexity) rows.push(check(i.fix_risk === "low" && i.complexity === "simple" ? "healthy" : "muted",
     [i.fix_risk && `${sentence(esc(i.fix_risk))} risk`, i.complexity && (LEVEL[i.complexity] || esc(i.complexity)).replace(/^(L\d) /, "level $1, ")].filter(Boolean).join(", "), ["Risk and level", LEVEL_HELP[i.complexity] || "How much could go wrong if this fix is wrong."]));
-  if (i.second_opinion) rows.push(check({agreed: "healthy", disagreed: "broken"}[i.second_opinion] || "muted", {agreed: "A second AI opinion agreed", disagreed: "A second AI opinion disagreed"}[i.second_opinion] || "No second AI opinion was available",
-    ["Second opinion", "Before Devon applies a fix by itself, the AI diagnoses the problem again without seeing the first answer. Unless both agree, a person decides."]));
+  if (i.second_opinion) rows.push(secondRow(i));
   const past = (detail.memory?.lessons || []).filter(l => l.outcome === "resolved").reduce((n, l) => n + (l.times || 1), 0);
   if (past) rows.push(check("healthy", `Devon fixed ${plural(past, "similar problem")} before`, ["Past experience", "Devon looked at these before choosing this fix. Open Why to see them."]));
   if (g.blast_radius?.length) rows.push(check("muted", `Affects ${esc(g.blast_radius.join("; "))}`, ["What this touches", "The only parts of the system this fix changes, and what restarts because of it."]));
@@ -545,7 +548,7 @@ function proofHtml(i) {
 }
 
 function panelHtml(i) {
-  const why = [...new Set([i.trust_reason, i.complexity_reason].filter(Boolean))].map(esc).join(" ");
+  const why = [...new Set([i.trust_reason, i.complexity_reason].filter(Boolean))].map(t => esc(sentence(t).replace(/[^.!?]$/, "$&."))).join(" ");
   const proof = proofHtml(i), last = i.transitions.at(-1)?.note || "";
   if (i.state === "AWAITING_APPROVAL") {
     const actionOnly = i.actions?.steps?.length && !i.pr_url, off = busy ? "disabled" : "";
@@ -579,7 +582,7 @@ function whyHtml(d) {
   const reason = f.why || f.summary || (d.state === "ESCALATED" ? d.escalate_reason : "") || (d.fix_title ? "Devon gave no separate reason for this fix." : "Devon has not chosen a fix yet.");
   const facts = [...no, d.suspect_commit && check("muted", `Traced to commit <code>${esc(String(d.suspect_commit).slice(0, 7))}</code>${d.suspect_author ? ` by ${esc(d.suspect_author.name)}` : ""}${d.suspect_change ? `: ${esc(d.suspect_change)}` : ""}`),
     d.confidence != null && check("muted", `${pct(d.confidence)} sure of the cause${d.fix_confidence != null ? `, ${pct(d.fix_confidence)} sure of the fix` : ""}`, ["How sure Devon is", `The AI model's own estimate, not a guarantee. Below ${pct(d.trust_min_confidence)}, Devon always asks a person.`]),
-    d.complexity_reason && check("muted", esc(d.complexity_reason), [LEVEL[d.complexity] || "Level", LEVEL_HELP[d.complexity] || ""]), d.trust_reason && check("muted", `Needs approval: ${esc(d.trust_reason)}`)].filter(Boolean);
+    secondRow(d), d.complexity_reason && check("muted", esc(d.complexity_reason), [LEVEL[d.complexity] || "Level", LEVEL_HELP[d.complexity] || ""]), d.trust_reason && check("muted", `Needs approval: ${esc(d.trust_reason)}`)].filter(Boolean);
   const good = past.filter(l => l.outcome === "resolved").length;
   const lead = !past.length ? "Nothing similar has happened before, so Devon chose from the evidence alone." : `Before choosing, Devon looked at ${plural(past.length, "similar past problem")}. ${good === past.length ? (good === 1 ? "It was fixed." : "All were fixed.") : `${good} of ${past.length} ${good === 1 ? "was" : "were"} fixed.`}`;
   return `<div tabindex="0" role="region" aria-label="Why this fix"><h2>${d.fix_title ? "Why this fix" : "Why no fix yet"}</h2><p class="lead">${esc(reason)}</p><ul class="checks">${facts.join("")}</ul></div>
@@ -589,10 +592,10 @@ function whyHtml(d) {
 }
 
 function evidenceHtml(d) {
-  const steps = [...d.transitions.map(t => ({ts: t.ts, t: (STATE[t.to] || [t.to])[0], n: t.note})), ...d.steps.map(s => ({ts: s.ts, t: stepText(s), n: (s.detail || "").split("\n")[0].slice(0, 180)}))]
+  const steps = [...d.transitions.map(t => ({ts: t.ts, t: (STATE[t.to] || [t.to])[0], n: t.note})), ...d.steps.map(s => ({ts: s.ts, t: stepText(s), n: s.kind === "second_opinion" ? "" : (s.detail || "").split("\n")[0].slice(0, 180)}))]
     .sort((a, b) => a.ts - b.ts).map(s => `<li><time>${dur(Math.max(0, s.ts - d.created))}</time><div>${esc(s.t)}${s.n ? `<small>${esc(s.n)}</small>` : ""}</div></li>`).join("");
   const f = [["Incident", `#${d.id}`], ["What changed", d.suspect_change], ["Changed by", d.suspect_author && `${d.suspect_author.name}, ${stamp(d.suspect_author.ts)}`], ["Sure of the cause", d.confidence != null && pct(d.confidence)], ["Sure of the fix", d.fix_confidence != null && pct(d.fix_confidence)],
-    ["Needed to skip approval", d.fix_title && pct(d.trust_min_confidence)], ["Complexity", d.complexity && `${LEVEL[d.complexity] || d.complexity}. ${d.complexity_reason || ""}`], ["Trust decision", d.trust_reason], ["Second opinion", d.second_opinion && sentence(d.second_opinion)],
+    ["Needed to skip approval", d.fix_title && pct(d.trust_min_confidence)], ["Complexity", d.complexity && `${LEVEL[d.complexity] || d.complexity}. ${d.complexity_reason || ""}`], ["Second opinion", d.second_opinion && sentence(d.second_opinion)], ["Trust decision", d.trust_reason],
     ["Fix type", d.fix_class !== "none" && d.fix_class], ["Noticed by", d.detectors?.join(", ")], ["Model use", d.llm_calls && `${plural(d.llm_calls, "call")}, ${(d.tokens || 0).toLocaleString()} tokens`]].filter(([, v]) => v);
   const checks = (d.gate?.checks || []).map(c => check(c.ok && wasSkipped(c) ? "muted" : c.ok ? "healthy" : "broken", `${esc(sentence(c.name))}${c.detail && c.detail !== "ok" ? `: ${esc(c.detail)}` : ""}`, [sentence(c.name), CHECK_HELP[c.name] || "One of the checks every fix must pass."])).join("");
   const seen = (d.diagnosis?.evidence || []).map(e => `<li>${esc(e)}</li>`).join(""), cause = d.root_cause || "";
