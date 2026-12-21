@@ -8,6 +8,7 @@ recorded as a step), and the model reads everything in a single request.
 
 from __future__ import annotations
 
+import posixpath
 import re
 import time
 from datetime import datetime, timezone
@@ -48,18 +49,32 @@ def suspect_commits(git_log: str, before: float, lookback: float = COMMIT_LOOKBA
     return out[:limit]
 
 
-def candidate_files(repo, apps_path: str, workload: str) -> list[str]:
-    """Manifests a fix may touch: the workload's own directory plus network policies."""
+def touched_dirs(diff: str, apps_path: str) -> list[str]:
+    """Directories under apps_path that a `git show` diff changed."""
+    out = []
+    for path in re.findall(r"^diff --git a/(\S+) b/", diff, re.M):
+        d = posixpath.dirname(path)
+        if path.startswith(f"{apps_path}/") and d != apps_path and d not in out:
+            out.append(d)
+    return out
+
+
+def candidate_files(repo, apps_path: str, workload: str, extra_dirs: list[str] = ()) -> list[str]:
+    """Manifests a fix may touch: the workload's own directory plus network policies, then the
+    directories the suspect commits changed. A symptom can show far from its cause: a commit to
+    redis/ can break the api while the api's own files are untouched."""
     name = workload.split("/")[-1]
-    files = []
+    own, extra = [], []
     for rel in repo.list_files(apps_path):
         if not rel.endswith((".yaml", ".yml", ".env")):
             continue
         if rel.startswith(f"{apps_path}/{name}/") or rel.startswith(f"{apps_path}/network/"):
-            files.append(rel)
+            own.append(rel)
         elif re.search(rf"\b(name|claimName):\s*{re.escape(name)}\b", repo.read(rel)):
-            files.append(rel)  # an object named after the workload in another directory (e.g. a PVC)
-    return files[:10]
+            own.append(rel)  # an object named after the workload in another directory (e.g. a PVC)
+        elif posixpath.dirname(rel) in extra_dirs:
+            extra.append(rel)
+    return (own + extra)[:10]
 
 
 def _trouble(pod: dict) -> tuple:
@@ -108,8 +123,11 @@ async def collect(inc: dict, tools: ToolRegistry, kube, repo, apps_path: str, si
     # What changed: recent commits, and the full diff of those made shortly before the incident.
     log = await tool("git_log", path=apps_path, n=6)
     sections.append(("Recent commits to the gitops repo (newest first)", _cap(log, CAPS["git_log"])))
+    changed: list[str] = []
     for sha in suspect_commits(log, inc["created"]):
-        sections.append((f"Diff of commit {sha}", _cap(await tool("git_show", commit=sha), CAPS["git_show"])))
+        diff = await tool("git_show", commit=sha)
+        changed += [d for d in touched_dirs(diff, apps_path) if d not in changed]
+        sections.append((f"Diff of commit {sha}", _cap(diff, CAPS["git_show"])))
 
     sections.append(("ArgoCD", _cap(await tool("argocd_status"), CAPS["argocd"])))
 
@@ -129,7 +147,7 @@ async def collect(inc: dict, tools: ToolRegistry, kube, repo, apps_path: str, si
 
     files: dict[str, str] = {}
     used = 0
-    for rel in candidate_files(repo, apps_path, wl):
+    for rel in candidate_files(repo, apps_path, wl, changed):
         content = repo.read(rel)
         if used + len(content) > CAPS["files"]:
             break
