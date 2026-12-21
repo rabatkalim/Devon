@@ -66,3 +66,16 @@ def test_summary_and_table():
     assert "| oom-limit (resources) | 2 | 50% | 100% | 100% | 30s | 200s | 4200 |" in md
     assert "| **All** | 3 | **67%**" in md
     assert all(isinstance(r, Run) for r in runs)
+
+
+def test_wedge_is_right_when_no_commit_is_blamed_and_a_pod_is_deleted():
+    f = FAULTS["wedge"]
+    action = {"steps": [{"type": "delete_pod", "kind": "Pod", "name": "api-1"}], "results": []}
+    good = score("wedge", 1, f, inc(fix_class="none", suspect_commit=None, actions=action), "", 1000.0)
+    assert good.class_ok and good.commit_ok and good.diagnosis_ok and good.outcome_ok
+    blamed = score("wedge", 1, f, inc(fix_class="none", suspect_commit="3f9c2ab", actions=action), "", 1000.0)
+    assert blamed.class_ok and not blamed.commit_ok and not blamed.diagnosis_ok
+    yaml_fix = score("wedge", 1, f, inc(fix_class="probe", suspect_commit=None, actions=None), "", 1000.0)
+    assert not yaml_fix.class_ok and yaml_fix.outcome_ok  # resolved, but by the wrong kind of fix
+    escalated = score("wedge", 1, f, inc(state="ESCALATED", fix_class="none", suspect_commit=None, actions=action), "", 0)
+    assert not escalated.outcome_ok
